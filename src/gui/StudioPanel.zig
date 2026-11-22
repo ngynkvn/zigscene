@@ -228,17 +228,44 @@ pub fn drawPresets(scene: *Scene, view: rl.Rectangle, scroll: f32) void {
     drawCues(view, y + 114);
     y += 64;
     if (Presets.store.len == 0) ui.label("No saved looks yet.", view.x + 4, y + 142, 14, ui.muted);
+    const cue_labels = [Presets.cue_count][:0]const u8{ "F1", "F2", "F3", "F4" };
     for (Presets.store.items[0..Presets.store.len], 0..) |*item, i| {
         const row_y = y + 140 + @as(f32, @floatFromInt(i)) * 76;
         const bounds = ui.rect(view.x, row_y, view.width, 68);
-        const over = visible(view, row_y, 68) and ui.hovered(bounds);
+        const shown = visible(view, row_y, 68);
+        const delete_bounds = ui.rect(bounds.x + bounds.width - 32, bounds.y + 21, 26, 26);
+        const body = ui.rect(bounds.x, bounds.y, bounds.width - 36, bounds.height);
+        const over_delete = shown and ui.hovered(delete_bounds);
+        const over = shown and ui.hovered(bounds) and !over_delete;
         ui.rowFill(bounds, selected_preset == i, over);
         thumbnail(item, ui.rect(bounds.x + 8, bounds.y + 8, 64, 52));
         var name_fit: [256]u8 = undefined;
-        ui.label(ui.fitted(item.name(), 14, view.width - 92, &name_fit), bounds.x + 84, bounds.y + 15, 14, ui.text);
-        ui.label(if (item.example != null or item.path_buffer[0] != 0) "Lua scene" else "Built-in layers", bounds.x + 84, bounds.y + 37, 11, ui.muted);
+        ui.label(ui.fitted(item.name(), 14, view.width - 124, &name_fit), bounds.x + 84, bounds.y + 15, 14, ui.text);
+        const subtitle: [:0]const u8 = if (item.example != null or item.path_buffer[0] != 0) "Lua scene" else "Built-in layers";
+        ui.label(subtitle, bounds.x + 84, bounds.y + 37, 11, ui.muted);
+        var badge_x = bounds.x + 84 + ui.textWidth(subtitle, 11) + 8;
+        for (Presets.store.cues, cue_labels) |assignment, cue_label| {
+            if (assignment != i) continue;
+            const badge_w: f32 = 22;
+            if (badge_x + badge_w > delete_bounds.x - 4) break;
+            const badge = ui.rect(badge_x, bounds.y + 35, badge_w, 16);
+            ui.framed(badge, 3, ui.accent_soft, ui.accent);
+            ui.centered(cue_label, badge, 10, ui.accent);
+            badge_x += badge_w + 4;
+        }
+        if (ui.iconButton(delete_bounds, .close, "Delete this saved look", false, shown and !Presets.load_failed)) {
+            Presets.deletePreset(i) catch {
+                notice = "Could not delete look; previous library kept.";
+                return;
+            };
+            if (selected_preset) |sel| {
+                if (sel == i) selected_preset = null else if (sel > i) selected_preset = sel - 1;
+            }
+            notice = "Deleted saved look.";
+            return;
+        }
         if (over) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
-        if (ui.activate(bounds, item.name(), visible(view, row_y, 68))) {
+        if (ui.activate(body, item.name(), shown)) {
             _ = loadPreset(scene, i);
         }
     }

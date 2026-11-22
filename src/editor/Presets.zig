@@ -124,6 +124,17 @@ pub const Store = struct {
         return self.len - 1;
     }
 
+    pub fn remove(self: *Store, index: usize) !void {
+        if (index >= self.len) return error.OutOfBounds;
+        std.mem.copyForwards(Preset, self.items[index .. self.len - 1], self.items[index + 1 .. self.len]);
+        self.len -= 1;
+        for (&self.cues) |*cue| {
+            if (cue.*) |assigned| {
+                if (assigned == index) cue.* = null else if (assigned > index) cue.* = assigned - 1;
+            }
+        }
+    }
+
     pub fn encode(self: *const Store, gpa: std.mem.Allocator) ![]u8 {
         var records: [capacity]Record = undefined;
         var values: [capacity][settings.entries.len]Pair = undefined;
@@ -251,6 +262,21 @@ pub fn saveCue(slot: usize, preset_index: ?usize) !void {
     store.cues[slot] = preset_index;
     errdefer store.cues[slot] = previous;
     try save();
+}
+
+/// Rolls back only the removed slot and cue indices to stay within the web stack.
+pub fn deletePreset(index: usize) !void {
+    if (index >= store.len) return error.OutOfBounds;
+    const removed = store.items[index];
+    const previous_cues = store.cues;
+    try store.remove(index);
+    save() catch |err| {
+        std.mem.copyBackwards(Preset, store.items[index + 1 .. store.len + 1], store.items[index..store.len]);
+        store.items[index] = removed;
+        store.len += 1;
+        store.cues = previous_cues;
+        return err;
+    };
 }
 
 test "preset file round trip preserves names, visual settings and parameters" {
@@ -423,4 +449,36 @@ test "undo same Lua look restores its saved baseline without overwriting animati
     State.history.redo(&scene);
     scene.unload();
     try std.testing.expectEqual(@as(f64, 215), settings.entries[radius].get());
+}
+
+test "deleting a preset updates cues and rolls back on save failure" {
+    const previous_store = store;
+    const previous_failed = load_failed;
+    defer {
+        store = previous_store;
+        load_failed = previous_failed;
+    }
+    State.initDefaults();
+    var scene: Scene = .{};
+    defer scene.deinit();
+    store = .{};
+    load_failed = false;
+    _ = try savePreset(try Preset.capture(&scene, "First"), false);
+    _ = try savePreset(try Preset.capture(&scene, "Second"), false);
+    _ = try savePreset(try Preset.capture(&scene, "Third"), false);
+    store.cues = .{ 0, 1, 2, null };
+
+    try deletePreset(1);
+    try std.testing.expectEqual(@as(usize, 2), store.len);
+    try std.testing.expectEqualStrings("First", store.items[0].name());
+    try std.testing.expectEqualStrings("Third", store.items[1].name());
+    try std.testing.expectEqual([cue_count]?usize{ 0, null, 1, null }, store.cues);
+
+    load_failed = true;
+    try std.testing.expectError(error.InvalidLibrary, deletePreset(0));
+    try std.testing.expectEqual(@as(usize, 2), store.len);
+    try std.testing.expectEqualStrings("First", store.items[0].name());
+    try std.testing.expectEqualStrings("Third", store.items[1].name());
+    try std.testing.expectEqual([cue_count]?usize{ 0, null, 1, null }, store.cues);
+    try std.testing.expectError(error.OutOfBounds, deletePreset(9));
 }

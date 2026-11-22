@@ -173,7 +173,9 @@ small palette-and-layer preview; Lua looks use a generic scene symbol.
 Enter a name and choose **Save as** to create a saved look. Existing names are
 protected: select that look and choose **Replace** to overwrite it. Click a saved
 look to restore its visual settings, Lua scene reference, and parameters.
-**Duplicate** makes a separate copy. The library holds 24 saved looks in addition
+**Duplicate** makes a separate copy, and **×** deletes a saved look (clearing any
+cue assigned to it). Looks assigned to cues show their **F1–F4** badge directly
+on the row. The library holds 24 saved looks in addition
 to the three starters.
 Native builds save immediately to `presets.json` beside `settings.conf`; browser
 presets last for the session. External Lua files are referenced by absolute path,
