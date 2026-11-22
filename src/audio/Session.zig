@@ -45,6 +45,7 @@ pub fn playFile(self: *Session, path: []const u8) void {
     self.notice = null;
     capture.stop();
     self.resume_file_after_capture = false;
+    self.resume_file_after_seek = false;
     self.seeking = false;
     processor.selectSource(.file);
     playback.play();
@@ -105,7 +106,7 @@ pub fn toggleCapture(self: *Session) void {
 }
 
 pub fn togglePlayback(self: *Session) void {
-    if (capture.active or !self.hasFile()) return;
+    if (self.seeking or capture.active or !self.hasFile()) return;
     if (self.isFilePlaying()) {
         playback.pause();
     } else {

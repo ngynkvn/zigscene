@@ -60,7 +60,8 @@ pub fn seek(seconds: f32) void {
     // before decoding the target. This also keeps paused seeks paused.
     rl.PlayMusicStream(music);
     rl.PauseMusicStream(music);
-    const last_frame = @max(0, rl.GetMusicTimeLength(music) - 1 / @as(f32, @floatFromInt(music.stream.sampleRate)));
+    const frame_seconds: f32 = if (music.stream.sampleRate > 0) 1.0 / @as(f32, @floatFromInt(music.stream.sampleRate)) else 0;
+    const last_frame = @max(0, rl.GetMusicTimeLength(music) - frame_seconds);
     rl.SeekMusicStream(music, std.math.clamp(seconds, 0, last_frame));
     rl.UpdateMusicStream(music);
     processor.selectSource(.file);
@@ -71,6 +72,13 @@ var processor_attached = false;
 var fnbuff: [256]u8 = @splat(0);
 pub var filename: []u8 = fnbuff[0..0];
 pub var waveform: WaveformPreview = .{};
+
+fn truncateUtf8(text: []const u8, max_bytes: usize) []const u8 {
+    if (text.len <= max_bytes) return text;
+    var len = max_bytes;
+    while (len > 0 and (text[len] & 0xc0) == 0x80) len -= 1;
+    return text[0..len];
+}
 
 pub fn loadFile(path: []const u8) bool {
     // Validate first: a bad drop must not destroy the active stream or preview.
@@ -84,9 +92,9 @@ pub fn loadFile(path: []const u8) bool {
     abandonPreview();
     waveform.clear();
     const cfilename = rl.GetFileName(path_z.ptr);
-    const clen = @min(std.mem.len(cfilename), 160);
-    @memcpy(fnbuff[0..clen], cfilename[0..clen]);
-    filename = fnbuff[0..clen];
+    const truncated = truncateUtf8(std.mem.span(cfilename), 160);
+    @memcpy(fnbuff[0..truncated.len], truncated);
+    filename = fnbuff[0..truncated.len];
     startPreview(path_z);
     if (!processor_attached) {
         rl.AttachAudioMixedProcessor(processor.audioStreamCallback);
@@ -541,4 +549,13 @@ test "preview cancellation reaches the worker before shutdown joins" {
     try std.testing.expect(spawnPreview("cancel.wav", Probe.build));
     stopPreview();
     try std.testing.expect(preview_job == null);
+}
+
+test "filename truncation stays on UTF-8 codepoint boundaries" {
+    // 3-byte UTF-8 character 'é' is 2 bytes (0xC3 0xA9); '♪' is 3 bytes (0xE2 0x99 0xAA).
+    const title = "ab\xe2\x99\xaa\xe2\x99\xaa";
+    try std.testing.expectEqualStrings("ab", truncateUtf8(title, 3));
+    try std.testing.expectEqualStrings("ab", truncateUtf8(title, 4));
+    try std.testing.expectEqualStrings("ab\xe2\x99\xaa", truncateUtf8(title, 5));
+    try std.testing.expectEqualStrings(title, truncateUtf8(title, 16));
 }

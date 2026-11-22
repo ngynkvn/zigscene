@@ -5,6 +5,8 @@ const AudioConfig = @import("../../core/config.zig").Audio;
 const N = @divTrunc(@as(usize, AudioConfig.sample_rate), AudioConfig.buffer_size);
 /// Blocks of history (~190 ms) needed before the average is meaningful.
 const min_history = 8;
+/// Matches `response.zig`'s 0.0001 RMS floor so near-silent dither cannot fake beats.
+const min_energy: f32 = 1e-8;
 const beat_sensitivity: f32 = 1.5142857;
 const variance_sensitivity: f32 = -0.0025714;
 
@@ -30,12 +32,20 @@ pub fn reset() void {
 /// This is a very basic version based on:
 /// https://archive.gamedev.net/archive/reference/programming/features/beatdetection/index.html
 pub fn process(buffer: []const f32) bool {
+    if (buffer.len == 0) return false;
     var current_energy: f32 = 0;
-    for (buffer) |sample| current_energy += sample * sample;
-    current_energy = current_energy / @as(f32, @floatFromInt(buffer.len));
+    for (buffer) |sample| {
+        const value: f32 = if (std.math.isFinite(sample)) sample else 0;
+        current_energy += value * value;
+    }
+    return processEnergy(current_energy / @as(f32, @floatFromInt(buffer.len)));
+}
+
+pub fn processEnergy(raw_energy: f32) bool {
+    const current_energy: f32 = if (std.math.isFinite(raw_energy) and raw_energy > 0) raw_energy else 0;
 
     // Only filled entries count, so zeroed history after a reset cannot fake a spike.
-    const above_threshold = history_len >= min_history and isSpike(energy_history[0..history_len], current_energy);
+    const above_threshold = history_len >= min_history and current_energy >= min_energy and isSpike(energy_history[0..history_len], current_energy);
     const beat = above_threshold and !was_above_threshold;
     was_above_threshold = above_threshold;
     energy_history[history_pos] = current_energy;
@@ -58,7 +68,7 @@ fn isSpike(history: []const f32, current_energy: f32) bool {
 
     // "We can choose with a linear decrease of 'C' with 'V' (the variance)
     // and for example when V → 200, C → 1.0 and when V → 25, C → 1.45 "
-    const C = beat_sensitivity + (variance_sensitivity * local_variance);
+    const C = @max(@as(f32, 1.0), beat_sensitivity + (variance_sensitivity * local_variance));
 
     return current_energy > C * local_average;
 }
@@ -104,4 +114,18 @@ test "a sustained loud passage produces one onset, not repeated beats" {
     for (0..N) |_| try std.testing.expect(!process(&loud));
     for (0..N) |_| _ = process(&silence);
     try std.testing.expect(process(&loud));
+}
+
+test "near-silent dither noise and non-finite input do not trigger false beats" {
+    reset();
+    defer reset();
+    const silence = constantBlock(0);
+    const dither = constantBlock(0.00001);
+    const poison = constantBlock(std.math.nan(f32));
+    for (0..N) |_| _ = process(&silence);
+    try std.testing.expect(!process(&dither));
+    try std.testing.expect(!process(&poison));
+    // A real hit still registers afterward because history stayed finite.
+    const hit = constantBlock(0.25);
+    try std.testing.expect(process(&hit));
 }

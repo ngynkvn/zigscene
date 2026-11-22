@@ -123,7 +123,7 @@ fn processBuffer(buffer: []const f32) frame_analysis.Levels {
     const curr_len = buffer.len / channels;
 
     const levels = processFrame(buffer, curr_len);
-    const detected = beat.process(buffer);
+    const detected = beat.processEnergy(levels.energy);
     if (beat_cooldown > 0) beat_cooldown -= 1;
     const hit = detected and beat_cooldown == 0;
     if (hit) beat_cooldown = beat_retrigger_blocks;

@@ -1,4 +1,5 @@
 #include "miniaudio.h"
+#include <ctype.h>
 #include <string.h>
 
 static ma_context context;
@@ -37,6 +38,32 @@ static void data_callback(ma_device *unused, void *output, const void *input, ma
     if (input && on_frames) on_frames((const float *)input, count);
 }
 
+#if !defined(_WIN32) || defined(ZIGSCENE_CAPTURE_TEST)
+static int contains_ignore_case(const char *haystack, const char *needle) {
+    if (!haystack || !needle || !*needle) return 0;
+    for (const char *p = haystack; *p; ++p) {
+        const char *a = p, *b = needle;
+        while (*a && *b && tolower((unsigned char)*a) == tolower((unsigned char)*b)) {
+            ++a;
+            ++b;
+        }
+        if (!*b) return 1;
+    }
+    return 0;
+}
+
+static int is_loopback_name(const char *name) {
+    if (contains_ignore_case(name, "monitor")) return 1;
+#if defined(__APPLE__)
+    if (contains_ignore_case(name, "blackhole") ||
+        contains_ignore_case(name, "loopback") ||
+        contains_ignore_case(name, "soundflower") ||
+        contains_ignore_case(name, "vb-cable")) return 1;
+#endif
+    return 0;
+}
+#endif
+
 // mode: 0 = input device, 1 = system playback. index: -1 = default/auto.
 int zigscene_capture_start(int mode, int index, unsigned int channels, unsigned int sample_rate, void (*callback)(const float *, unsigned int)) {
     if (device_ready) return -1;
@@ -62,7 +89,7 @@ int zigscene_capture_start(int mode, int index, unsigned int channels, unsigned 
     ma_device_config config = ma_device_config_init(ma_device_type_capture);
     if (mode && index < 0 && !use_selected) {
         for (ma_uint32 i = 0; i < capture_count; ++i) {
-            if (strstr(capture[i].name, "monitor") || strstr(capture[i].name, "Monitor")) {
+            if (is_loopback_name(capture[i].name)) {
                 index = (int)i;
                 break;
             }
@@ -173,7 +200,13 @@ int zigscene_test_capture_selection(void) {
     if (zigscene_capture_selected_index(1) != 1) { result = 8; goto done; }
     // Input and playback device lists must not share an index selection.
     if (zigscene_capture_selected_index(0) != -1) { result = 9; goto done; }
-    if (!zigscene_capture_select(0, -1) || zigscene_capture_selected_index(1) != -1) result = 10;
+    if (!zigscene_capture_select(0, -1) || zigscene_capture_selected_index(1) != -1) { result = 10; goto done; }
+    // Loopback auto-detection matches monitor sources case-insensitively and ignores plain microphones.
+    if (!is_loopback_name("Monitor of Built-in Audio") || !is_loopback_name("HDMI MONITOR")) { result = 11; goto done; }
+    if (is_loopback_name("MacBook Pro Microphone")) { result = 12; goto done; }
+#if defined(__APPLE__)
+    if (!is_loopback_name("BlackHole 2ch") || !is_loopback_name("Loopback Audio")) { result = 13; goto done; }
+#endif
 done:
     selection_ready = 0;
     listed_count[0] = listed_count[1] = 0;
