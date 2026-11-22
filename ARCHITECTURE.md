@@ -141,7 +141,7 @@ contiguous segments on submission and consumption.
 
 The live waveform and spectrum describe the latest analyzed block. The processor
 runs one FFT per render frame with new audio and shares its normalized magnitudes
-with the built-in layers and Lua. A Hann window scaled by 2 keeps tone peaks.
+and three-band amplitudes (low/mid/high) with the built-in layers and Lua. A Hann window scaled by 2 keeps tone peaks.
 RMS is the highest block RMS in the current frame's batch, so brief hits are
 preserved even when a quieter block follows. Beat events accumulate across that batch and trigger on
 threshold crossings, with a cooldown, rather than repeatedly during sustained
@@ -185,9 +185,11 @@ background preview job and at most one pending request:
 4. After joining the active worker, the render thread starts the newest pending
    request. Shutdown drops that request and joins any active worker.
 
-Decoding is not cancellable: the next preview, or shutdown, can wait for the
-active decode to finish. Thread-start failures build inline only when no worker
-is active. Browser and single-threaded builds generate previews inline.
+Chunked MP3, WAV, and OGG decoders check an atomic cancellation flag between
+chunks so track switches and shutdown stop promptly; opening a file or running
+the whole-file fallback still finishes before the worker joins. Thread-start
+failures build inline only when no worker is active. Browser and single-threaded
+builds generate previews inline.
 
 ### Display cache
 
@@ -252,8 +254,9 @@ there are no GPU calls while Lua runs. Invalid command arguments never append a
 partial command, including errors caught with Lua `pcall`.
 
 The Zig renderer consumes the completed buffer in order within the scene texture.
-It controls all `BeginMode3D`/`EndMode3D` pairs, so scripts cannot leave the camera
-or draw state unbalanced. A `camera` command changes later custom 3D draws within
+It controls all `BeginMode3D`/`EndMode3D` pairs, batching consecutive 3D
+commands until a 2D command, camera change, or buffer end so scripts cannot
+leave the camera or draw state unbalanced. A `camera` command changes later custom 3D draws within
 that frame; otherwise they use the host camera. There is no persistent camera
 state hidden in the command buffer. Textures, meshes and shader handles are not
 exposed to Lua in the current interface.

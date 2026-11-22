@@ -91,7 +91,9 @@ upstream of zigscene to leave headroom.
 | macOS | A virtual loopback input, with system sound routed into it |
 | Browser | Live capture is unavailable; drop an audio file instead |
 
-On macOS, choose your installed loopback input (such as BlackHole) in **Devices**.
+On macOS, automatic system-audio selection looks for common loopback inputs
+(such as BlackHole, Loopback, Soundflower, or VB-Cable); choose another source
+in **Devices** if needed.
 On Linux, select a different monitor/input if automatic selection is silent.
 
 ### Command line
@@ -156,8 +158,9 @@ decay. Waveform smoothing preserves the leading edge of hits. Holding
 
 ### Marbling
 
-Open **Layers / 8**, select **Marbling**, and click **Hidden** to turn it on. The
-ink pattern flows behind the other layers. Click **Solo** for a full-field view.
+Open **Layers / 8**, select **Marbling**, and click **Hidden** to turn it on
+(its sliders also appear under **Shape / 2**). The ink pattern flows behind the
+other layers. Click **Solo** for a full-field view.
 **Contour strength** sets how pronounced the bands are. **Dot coverage** at zero
 shows the smooth marbling, and higher values bring in warped rows of dots.
 Adjust **Film grain** for texture, or set **Flow speed** to zero to stop the flow.
@@ -265,8 +268,10 @@ for what those timings measure.
 | Wheel over a panel | Scroll its controls |
 | **D** or click the FPS counter | Toggle diagnostics |
 
-Playback, camera, and smoothing shortcuts are ignored while editing a numeric
-value or text field. Tab finishes text entry and advances focus.
+Playback, camera, diagnostics, and smoothing shortcuts are ignored while editing
+a numeric value or text field. Press **Esc** to cancel an active field edit
+without closing the app (numeric fields restore their previous value), or **Tab**
+to finish text entry and advance focus.
 Holding Shift+Space does not change the saved smoothing setting.
 
 ## Saved settings
