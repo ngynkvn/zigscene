@@ -255,6 +255,26 @@ pub fn thumbnail(look: *const Presets.Preset, bounds: rl.Rectangle) void {
         }
     };
     ui.framed(bounds, 4, ui.background, ui.hairline);
+    if (value.get(look, "marbling.enabled") != 0) {
+        const inner = ui.rect(bounds.x + 1, bounds.y + 1, bounds.width - 2, bounds.height - 2);
+        const paper = rl.Color{ .r = 210, .g = 222, .b = 204, .a = 255 };
+        const ink = rl.Color{ .r = 28, .g = 26, .b = 34, .a = 255 };
+        ui.rounded(inner, 3, paper);
+        const bands: usize = 4;
+        for (0..bands) |band| {
+            const base_y = inner.y + 8 + @as(f32, @floatFromInt(band)) * (inner.height - 16) / @as(f32, @floatFromInt(bands - 1));
+            const phase: f32 = @as(f32, @floatFromInt(band)) * 1.1;
+            for (0..12) |step| {
+                const a: f32 = @floatFromInt(step);
+                const b: f32 = @floatFromInt(step + 1);
+                const x1 = inner.x + 3 + a * (inner.width - 6) / 12;
+                const x2 = inner.x + 3 + b * (inner.width - 6) / 12;
+                const y1 = std.math.clamp(base_y + @sin(a * 0.65 + phase) * 5, inner.y + 2, inner.y + inner.height - 2);
+                const y2 = std.math.clamp(base_y + @sin(b * 0.65 + phase) * 5, inner.y + 2, inner.y + inner.height - 2);
+                rl.DrawLineEx(.{ .x = x1, .y = y1 }, .{ .x = x2, .y = y2 }, 2, ink);
+            }
+        }
+    }
     const cx = bounds.x + bounds.width / 2;
     const cy = bounds.y + bounds.height * 0.43;
     if (value.get(look, "scene.halo") != 0) rl.DrawCircleLinesV(.{ .x = cx, .y = cy }, bounds.height * 0.28, rl.ColorFromHSV(value.get(look, "halo.hue"), value.get(look, "halo.saturation"), value.get(look, "halo.brightness")));
@@ -371,7 +391,7 @@ fn matches(entry: settings.Setting, group: usize) bool {
     return query.len == 0 or std.ascii.findIgnoreCase(entry.name, query) != null or std.ascii.findIgnoreCase(friendly(entry, &buffer), query) != null;
 }
 pub fn inspectorHeight() f32 {
-    var height: f32 = 112 + (if (choosing_layer) @as(f32, 160) else 0);
+    var height: f32 = 112 + (if (choosing_layer) @as(f32, @floatFromInt(Element.all.len)) * 32 else 0);
     for (0..3) |group| {
         height += 34;
         if (collapsed[group] and search[0] == 0) continue;

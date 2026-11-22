@@ -2,6 +2,7 @@
 const std = @import("std");
 const Presets = @import("Presets.zig");
 const State = @import("State.zig");
+const Layer = @import("../graphics/layer.zig").Layer;
 const settings = @import("../scripting/settings.zig");
 
 pub const Kind = enum { calm, pulse, sculpture };
@@ -21,7 +22,12 @@ pub fn preset(kind: Kind) Presets.Preset {
     var result: Presets.Preset = .{ .values = State.defaults };
     const name = names[@backingInt(kind)];
     @memcpy(result.name_buffer[0..name.len], name);
-    for ([_][]const u8{ "scene.wave_lines", "scene.wave_bars", "scene.spectrum", "scene.bubble", "scene.halo" }) |key| set(&result, key, 0);
+    for (Layer.all) |layer| {
+        const toggle = layer.enabled();
+        for (settings.entries, 0..) |entry, i| {
+            if (entry.target == .boolean and entry.target.boolean == toggle) result.values[i] = 0;
+        }
+    }
     set(&result, "shader.chroma_factor", 0);
     set(&result, "shader.noise_factor", 0);
     switch (kind) {
@@ -73,14 +79,16 @@ test "starter looks stay valid and do not overwrite machine settings" {
     const config = @import("../core/config.zig");
     config.Audio.volume = 0.123;
     inline for (std.meta.tags(Kind)) |kind| {
+        config.Marbling.enabled = true;
         const look = preset(kind);
         for (settings.entries, look.values) |entry, value| {
             try std.testing.expect(value >= entry.min and value <= entry.max);
         }
         try look.apply(&scene);
         try std.testing.expectEqual(@as(f32, 0.123), config.Audio.volume);
+        try std.testing.expect(!config.Marbling.enabled);
         var layers: usize = 0;
-        for (settings.entries) |entry| if (std.mem.startsWith(u8, entry.name, "scene.") and entry.get() != 0) {
+        for (Layer.all) |layer| if (layer.enabled().*) {
             layers += 1;
         };
         try std.testing.expect(layers >= 1 and layers <= 2);

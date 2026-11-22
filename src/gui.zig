@@ -493,6 +493,7 @@ const ShapeFields = [_]ScalarGroup{
     .{ "Waveform bars", &config.Visualizer.WaveFormBar.Scalars, .wave_bars },
     .{ "3D bubble", &config.Visualizer.Bubble.Scalars, .bubble },
     .{ "Texture & background", &config.Shader.Scalars, null },
+    .{ "Marbling", &config.Marbling.Scalars, .marbling },
 };
 const MotionFields = [_]ScalarGroup{
     .{ "Energy & envelope", &config.Motion.Scalars, null },
@@ -611,11 +612,16 @@ fn drawScalars(comptime groups: anytype, view: rl.Rectangle, offset: f32) void {
     }
 }
 
-fn setLayerVisibility(pointer: *bool, value: bool, script: *const ScriptScene) void {
+fn isLayerOwned(pointer: *bool, script: *const ScriptScene) bool {
     const settings = @import("scripting/settings.zig");
     for (settings.entries, script.owned) |entry, owned| {
-        if (entry.target == .boolean and entry.target.boolean == pointer and owned) return;
+        if (entry.target == .boolean and entry.target.boolean == pointer and owned) return true;
     }
+    return false;
+}
+
+fn setLayerVisibility(pointer: *bool, value: bool, script: *const ScriptScene) void {
+    if (isLayerOwned(pointer, script)) return;
     pointer.* = value;
 }
 
@@ -642,7 +648,9 @@ fn drawScene(view: rl.Rectangle, script: *ScriptScene) void {
         ui.rowFill(bounds, false, over);
         if (i + 1 < Element.all.len) ui.hline(view.x + 8, y + geometry.scene_card_height + 4, view.width - 16, ui.divider);
         const eye = ui.rect(bounds.x + 6, bounds.y + 15, 28, 28);
-        if (ui.iconButton(eye, if (shown) .eye else .eye_off, "Show or hide this layer", false, visible)) setLayerVisibility(layer.enabled(), !shown, script);
+        const owned = isLayerOwned(layer.enabled(), script);
+        const eye_tip: [:0]const u8 = if (owned) "Controlled by the active Lua scene" else "Show or hide this layer";
+        if (ui.iconButton(eye, if (shown) .eye else .eye_off, eye_tip, false, visible and !owned)) setLayerVisibility(layer.enabled(), !shown, script);
         ui.label(info.title, body.x + 4, y + 11, 14, if (shown) ui.text else ui.muted);
         ui.label(info.summary, body.x + 4, y + 32, 11, ui.muted);
         ui.icon(.chevron_right, .{ .x = bounds.x + bounds.width - 16, .y = y + geometry.scene_card_height / 2 }, if (over) ui.text else ui.faint);
@@ -757,6 +765,7 @@ test "hover selects the current scrolled group without leaking through clipped U
     try std.testing.expectEqual(@as(?Element, .spectrum), elementAt(.motion, view, 412, .{ .x = 30, .y = 110 }, null));
     try std.testing.expectEqual(@as(?Element, null), elementAt(.motion, view, 0, .{ .x = 30, .y = 110 }, null));
     try std.testing.expectEqual(@as(?Element, null), elementAt(.scalar, view, 530, .{ .x = 30, .y = 110 }, null));
+    try std.testing.expectEqual(@as(?Element, .marbling), elementAt(.scalar, view, 692, .{ .x = 30, .y = 110 }, null));
     try std.testing.expectEqual(@as(?Element, null), elementAt(.scalar, view, 0, .{ .x = 30, .y = 90 }, null));
     try std.testing.expectEqual(@as(?Element, null), elementAt(.scalar, view, 0, .{ .x = 30, .y = 410 }, null));
     try std.testing.expectEqual(@as(?Element, null), elementAt(.scalar, view, 0, .{ .x = 400, .y = 110 }, null));
