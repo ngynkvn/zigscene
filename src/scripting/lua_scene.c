@@ -172,6 +172,7 @@ static int emit(lua_State *L) {
         case ZS_LINE: numbers = 5; color_arg = 6; break;
         case ZS_CIRCLE: numbers = 3; color_arg = 4; break;
         case ZS_RING: case ZS_RECT: numbers = 4; color_arg = 5; break;
+        case ZS_ARC: numbers = 6; color_arg = 7; break;
         case ZS_RECT_LINES: numbers = 5; color_arg = 6; break;
         case ZS_TRIANGLE: case ZS_LINE3D: numbers = 6; color_arg = 7; break;
         case ZS_TEXT: copy_string(L, 1, command->text, sizeof(command->text)); first = 2; numbers = 3; color_arg = 5; break;
@@ -195,7 +196,7 @@ static int emit(lua_State *L) {
     float *v = command->values;
     if ((command->kind == ZS_LINE && v[4] <= 0) ||
         (command->kind == ZS_CIRCLE && v[2] < 0) ||
-        (command->kind == ZS_RING && (v[2] < 0 || v[3] < v[2])) ||
+        ((command->kind == ZS_RING || command->kind == ZS_ARC) && (v[2] < 0 || v[3] < v[2])) ||
         ((command->kind == ZS_RECT || command->kind == ZS_RECT_LINES) && (v[2] < 0 || v[3] < 0)) ||
         (command->kind == ZS_RECT_LINES && v[4] <= 0) ||
         (command->kind == ZS_TEXT && (v[2] < 1 || v[2] > 512)) ||
@@ -221,6 +222,7 @@ static void context(lua_State *L) {
     field_number(L, "time", f->time); field_number(L, "dt", f->dt);
     lua_getfield(L, -1, "audio"); luaL_checktype(L, -1, LUA_TTABLE);
     field_number(L, "rms", f->rms); field_number(L, "energy", f->energy); field_number(L, "pulse", f->pulse);
+    field_number(L, "bass", f->bass); field_number(L, "mid", f->mid); field_number(L, "high", f->high);
     field_number(L, "progress", f->progress); field_bool(L, "beat", f->beat);
     field_bool(L, "playing", f->playing); field_bool(L, "capturing", f->capturing);
     array(L, "samples", f->samples, f->sample_count); array(L, "spectrum", f->spectrum, f->spectrum_count);
@@ -253,8 +255,8 @@ static int initialize(lua_State *L) {
     const luaL_Reg scene_api[] = {{"get", scene_get}, {"set", scene_set}, {"param", scene_param}, {"log", scene_log}, {NULL, NULL}};
     luaL_setfuncs(L, scene_api, 0); lua_setglobal(L, "scene");
     lua_newtable(L);
-    const char *draw_names[] = {"clear", "line", "circle", "ring", "rect", "rect_lines", "triangle", "text", "line3d", "sphere", "cube", "camera"};
-    for (int i = 0; i <= ZS_CAMERA; i++) { lua_pushinteger(L, i); lua_pushcclosure(L, emit, 1); lua_setfield(L, -2, draw_names[i]); }
+    const char *draw_names[] = {"clear", "line", "circle", "ring", "arc", "rect", "rect_lines", "triangle", "text", "line3d", "sphere", "cube", "camera"};
+    for (int i = 0; i < (int)(sizeof(draw_names) / sizeof(*draw_names)); i++) { lua_pushinteger(L, i); lua_pushcclosure(L, emit, 1); lua_setfield(L, -2, draw_names[i]); }
     lua_pushcfunction(L, hsv); lua_setfield(L, -2, "hsv"); lua_setglobal(L, "gfx");
     lua_newtable(L); lua_newtable(L); lua_setfield(L, -2, "audio"); lua_newtable(L); lua_setfield(L, -2, "mouse");
     s->context_ref = luaL_ref(L, LUA_REGISTRYINDEX);

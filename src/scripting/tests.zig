@@ -173,6 +173,35 @@ test "invalid drawing, non-finite values, and command overflows are contained" {
     try equal(@as(f32, 3), scene.commands()[0].values[2]);
 }
 
+test "gfx.arc validates radii and encodes angles alongside audio bands" {
+    var scene: Scene = .{};
+    defer scene.deinit();
+    try load(&scene,
+        \\return { draw = function(ctx)
+        \\ assert(ctx.audio.bass == 0.5 and ctx.audio.mid == 0.25 and ctx.audio.high == 0.125)
+        \\ pcall(gfx.arc, 10, 20, 30, 10, 0, 90)
+        \\ pcall(gfx.arc, 10, 20, -1, 10, 0, 90)
+        \\ gfx.arc(100, 120, 40, 52, -90, 135, {0.2, 0.4, 0.8, 1})
+        \\end }
+    );
+    var context = frame;
+    context.bass = 0.5;
+    context.mid = 0.25;
+    context.high = 0.125;
+    scene.update(context);
+    try expect(scene.runtime != null);
+    try equal(@as(usize, 1), scene.commands().len);
+    const command = scene.commands()[0];
+    try equal(c.ZS_ARC, command.kind);
+    try equal(@as(f32, 100), command.values[0]);
+    try equal(@as(f32, 120), command.values[1]);
+    try equal(@as(f32, 40), command.values[2]);
+    try equal(@as(f32, 52), command.values[3]);
+    try equal(@as(f32, -90), command.values[4]);
+    try equal(@as(f32, 135), command.values[5]);
+    try equal([4]u8{ 51, 102, 204, 255 }, command.color);
+}
+
 test "audio arrays and mouse data refresh without retaining a stale tail" {
     var scene: Scene = .{};
     defer scene.deinit();

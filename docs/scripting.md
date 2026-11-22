@@ -154,6 +154,7 @@ Drawing pixels are independent of UI scale.
 | `ctx.audio.samples` | 1-based array of 1,024 smoothed mono waveform samples, clamped to −2…2; affected by wave strength/smoothing |
 | `ctx.audio.spectrum` | 1-based array of 512 linear FFT magnitudes, `abs(FFT) / 1024` of a Hann-windowed block (window scaled so a tone keeps its peak); first bin is DC; not decibels or log-spaced |
 | `ctx.audio.rms` | Peak stereo block RMS in this render frame's analysis batch; preserves brief hits |
+| `ctx.audio.bass`, `ctx.audio.mid`, `ctx.audio.high` | Spectral band amplitudes from the latest FFT (`< 250 Hz`, `250–4000 Hz`, `> 4000 Hz`) |
 | `ctx.audio.energy` | Smoothed/compressed motion energy, 0…1.5 |
 | `ctx.audio.beat` | Boolean: a beat was detected in this analysis frame |
 | `ctx.audio.pulse` | Beat envelope, 0…1, decaying with the configured beat decay |
@@ -236,6 +237,7 @@ gfx.clear(color) -- clears the entire scene texture, including earlier layers
 gfx.line(x1, y1, x2, y2, thickness, color)
 gfx.circle(x, y, radius, color)
 gfx.ring(x, y, inner_radius, outer_radius, color)
+gfx.arc(x, y, inner_radius, outer_radius, start_angle, end_angle, color) -- angles in degrees
 gfx.rect(x, y, width, height, color)
 gfx.rect_lines(x, y, width, height, thickness, color)
 gfx.triangle(x1, y1, x2, y2, x3, y3, color) -- counter-clockwise vertices

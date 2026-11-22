@@ -30,6 +30,11 @@ var magnitudes = std.mem.zeroes([N / 2]f32);
 /// Nyquist), divided by the block length. Every visual and Lua read this one
 /// array, so the transform and its square roots run once per analyzed frame.
 pub const spectrum: []const f32 = &magnitudes;
+/// Parseval band amplitudes (low < 250 Hz, mid 250–4000 Hz, high > 4000 Hz)
+/// derived from `spectrum` once per analyzed frame.
+pub var bands: [3]f32 = .{ 0, 0, 0 };
+const low_band_end: usize = @max(2, @min(magnitudes.len, @divFloor(250 * N, Config.Audio.sample_rate) + 1));
+const mid_band_end: usize = @max(low_band_end + 1, @min(magnitudes.len, @divFloor(4000 * N, Config.Audio.sample_rate) + 1));
 
 // Analysis
 pub var on_beat = false;
@@ -72,6 +77,7 @@ fn clearAnalysis() void {
     @memset(&raw_sample, 0);
     @memset(&fft_buffer, .init(0, 0));
     @memset(&magnitudes, 0);
+    bands = .{ 0, 0, 0 };
     rms_energy = 0;
     input_peak = 0;
     on_beat = false;
@@ -116,6 +122,17 @@ fn transform() void {
     fft.window(&fft_buffer);
     fft.fft(&fft_buffer);
     for (&magnitudes, fft_buffer[0..magnitudes.len]) |*magnitude, bin| magnitude.* = bin.magnitude() / @as(f32, N);
+    bands = .{
+        bandAmplitude(magnitudes[1..low_band_end]),
+        bandAmplitude(magnitudes[low_band_end..mid_band_end]),
+        bandAmplitude(magnitudes[mid_band_end..]),
+    };
+}
+
+fn bandAmplitude(bins: []const f32) f32 {
+    var sum: f32 = 0;
+    for (bins) |magnitude| sum += magnitude * magnitude;
+    return @sqrt(sum);
 }
 
 fn processBuffer(buffer: []const f32) frame_analysis.Levels {
@@ -199,7 +216,36 @@ test "missing callbacks expire all analysis exposed to visuals" {
     try std.testing.expectEqual(@as(f32, 0), rms_energy);
     for (curr_buffer) |value| try std.testing.expectEqual(@as(f32, 0), value);
     for (spectrum) |value| try std.testing.expectEqual(@as(f32, 0), value);
+    try std.testing.expectEqual([3]f32{ 0, 0, 0 }, bands);
     try std.testing.expect(!on_beat);
+}
+
+test "spectral bands isolate bass, mid, and high tones with balanced levels" {
+    selectSource(.capture);
+    defer selectSource(.none);
+    var levels: [3]f32 = undefined;
+    for ([_]usize{ 3, 24, 200 }, 0..) |bin, expected_band| {
+        var block: [N * channels]f32 = undefined;
+        for (0..N) |i| {
+            const phase = std.math.tau * @as(f32, @floatFromInt(i * bin)) / N;
+            const value = 0.5 * @sin(phase);
+            block[i * 2] = value;
+            block[i * 2 + 1] = value;
+        }
+        submitCapture(&block);
+        try std.testing.expect(update(0));
+        levels[expected_band] = bands[expected_band];
+        for (bands, 0..) |level, b| {
+            if (b == expected_band) {
+                try std.testing.expect(level > 0.5);
+            } else {
+                try std.testing.expect(level < 0.01);
+            }
+        }
+    }
+    // Parseval band RMS keeps a tone's level consistent across narrow and wide bands.
+    try std.testing.expectApproxEqAbs(levels[0], levels[1], 0.02);
+    try std.testing.expectApproxEqAbs(levels[1], levels[2], 0.02);
 }
 
 test "the spectrum describes the newest block of a batch, normalized by its length" {

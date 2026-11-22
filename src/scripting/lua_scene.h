@@ -21,6 +21,7 @@ typedef struct {
 typedef struct {
     float width, height, time, dt;
     float rms, energy, pulse, progress;
+    float bass, mid, high;
     int beat, playing, capturing;
     float mouse_x, mouse_y, wheel;
     int mouse_down;
@@ -28,7 +29,7 @@ typedef struct {
     size_t sample_count, spectrum_count;
 } ZsFrame;
 typedef enum {
-    ZS_CLEAR, ZS_LINE, ZS_CIRCLE, ZS_RING, ZS_RECT, ZS_RECT_LINES,
+    ZS_CLEAR, ZS_LINE, ZS_CIRCLE, ZS_RING, ZS_ARC, ZS_RECT, ZS_RECT_LINES,
     ZS_TRIANGLE, ZS_TEXT, ZS_LINE3D, ZS_SPHERE, ZS_CUBE, ZS_CAMERA
 } ZsCommandKind;
 typedef struct {

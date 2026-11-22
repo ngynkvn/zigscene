@@ -33,6 +33,7 @@ const RaylibSink = struct {
             c.ZS_LINE => rl.DrawLineEx(vec2(v), vec2(v[2..]), v[4], color),
             c.ZS_CIRCLE => rl.DrawCircleV(vec2(v), v[2], color),
             c.ZS_RING => rl.DrawRing(vec2(v), v[2], v[3], 0, 360, 64, color),
+            c.ZS_ARC => rl.DrawRing(vec2(v), v[2], v[3], v[4], v[5], 64, color),
             c.ZS_RECT => rl.DrawRectangleRec(rect(v), color),
             c.ZS_RECT_LINES => rl.DrawRectangleLinesEx(rect(v), v[4], color),
             c.ZS_TRIANGLE => rl.DrawTriangle(vec2(v), vec2(v[2..]), vec2(v[4..]), color),
