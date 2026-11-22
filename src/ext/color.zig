@@ -27,7 +27,10 @@ pub const Color = extern struct {
         pub fn rl(v: M.rl.Vector3) Color {
             return Color.hsv.from(v.x, v.y, v.z);
         }
-        pub fn from(hue: f32, saturation: f32, value: f32) Color {
+        pub fn from(raw_hue: f32, raw_saturation: f32, raw_value: f32) Color {
+            const hue: f32 = if (std.math.isFinite(raw_hue)) raw_hue else 0;
+            const saturation: f32 = if (std.math.isFinite(raw_saturation)) std.math.clamp(raw_saturation, 0, 1) else 0;
+            const value: f32 = if (std.math.isFinite(raw_value)) std.math.clamp(raw_value, 0, 1) else 0;
             var color: Color = Color{ .r = 0, .g = 0, .b = 0, .a = 255 };
             var k: f32 = @mod(5.0 + (hue / 60.0), 6);
             var t: f32 = 4.0 - k;
@@ -95,6 +98,13 @@ test "fromHSV conversion" {
     try std.testing.expectEqualDeep(Color{ .r = 127, .g = 127, .b = 0, .a = 255 }, Color.hsv.from(60.0, 1.0, 0.5));
     // Hue wrapping around (hue = 360, saturation = 1, value = 1)
     try std.testing.expectEqualDeep(Color{ .r = 255, .g = 0, .b = 0, .a = 255 }, Color.hsv.from(360.0, 1.0, 1.0));
+}
+
+test "fromHSV clamps out-of-range and non-finite inputs safely" {
+    try std.testing.expectEqualDeep(Color{ .r = 255, .g = 0, .b = 0, .a = 255 }, Color.hsv.from(0.0, 2.5, 1.8));
+    try std.testing.expectEqualDeep(Color{ .r = 0, .g = 0, .b = 0, .a = 255 }, Color.hsv.from(120.0, -1.0, -0.5));
+    try std.testing.expectEqualDeep(Color{ .r = 255, .g = 255, .b = 255, .a = 255 }, Color.hsv.from(std.math.nan(f32), -0.2, 1.0));
+    try std.testing.expectEqualDeep(Color{ .r = 0, .g = 0, .b = 0, .a = 255 }, Color.hsv.from(std.math.inf(f32), std.math.nan(f32), std.math.nan(f32)));
 }
 
 test "fromHSV = HsvToColor" {

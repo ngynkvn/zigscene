@@ -108,7 +108,7 @@ pub fn slider(id: usize, bounds: rl.Rectangle, value: *f32, min: f32, max: f32, 
         editing = null;
     }
     const dragging = active_slider == id;
-    if (dragging and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
+    if (dragging and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT) and bounds.width > 0) {
         value.* = min + std.math.clamp((ui.mousePosition().x - bounds.x) / bounds.width, 0, 1) * (max - min);
     }
     if (over or dragging) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);

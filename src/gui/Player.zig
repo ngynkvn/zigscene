@@ -67,7 +67,8 @@ fn playButton(audio: *AudioSession, bounds: rl.Rectangle, file: bool) void {
 /// Speaker icon, slider and level; returns the left edge it used.
 fn drawVolume(right: f32, y: f32, slider_width: f32, enabled: bool) f32 {
     var volume_buffer: [16]u8 = undefined;
-    const volume = std.mem.printSentinel(&volume_buffer, "{d}%", .{@as(u32, @intFromFloat(config.Audio.volume * 100))}, 0) catch unreachable;
+    const percent: u32 = @intFromFloat(@round(std.math.clamp(config.Audio.volume, 0, 1) * 100));
+    const volume = std.mem.printSentinel(&volume_buffer, "{d}%", .{percent}, 0) catch unreachable;
     const level_x = right - 34;
     ui.label(volume, level_x, y + 7, 12, ui.secondary);
     const track = ui.rect(level_x - 12 - slider_width, y + 5, slider_width, 18);
@@ -77,7 +78,7 @@ fn drawVolume(right: f32, y: f32, slider_width: f32, enabled: bool) f32 {
 }
 
 fn formatTime(buffer: []u8, seconds: f32) [:0]const u8 {
-    const whole: u32 = @intFromFloat(@max(0, seconds));
+    const whole: u32 = if (std.math.isFinite(seconds)) @intFromFloat(std.math.clamp(seconds, 0, 359999)) else 0;
     return std.mem.printSentinel(buffer, "{d}:{d:0>2}", .{ whole / 60, whole % 60 }, 0) catch unreachable;
 }
 
@@ -174,17 +175,18 @@ fn drawCompact(audio: *AudioSession, dock: rl.Rectangle) void {
 
 fn drawInputMeter(bounds: rl.Rectangle) void {
     const db = 20 * @log10(@max(0.001, processor.input_peak));
+    const shown_db: f32 = if (db > -0.5) 0 else db;
     const clipped = processor.clip_seconds_remaining > 0;
     const color = if (clipped) rl.RED else if (db >= -6) ui.warning else ui.accent;
     var buffer: [32]u8 = undefined;
-    const label: [:0]const u8 = if (clipped) "Input clipping" else if (db <= -60) "No input signal" else std.mem.printSentinel(&buffer, "Peak {d:.0} dBFS", .{db}, 0) catch unreachable;
+    const label: [:0]const u8 = if (clipped) "Input clipping" else if (db <= -60) "No input signal" else std.mem.printSentinel(&buffer, "Peak {d:.0} dBFS", .{shown_db}, 0) catch unreachable;
     ui.rounded(bounds, 4, ui.background);
     const middle = bounds.y + bounds.height / 2;
     ui.label(label, bounds.x + 10, middle - 7, 12, if (clipped) ui.warning else ui.secondary);
-    const bar = ui.rect(bounds.x + 128, middle - 3, bounds.width - 140, 6);
+    const bar = ui.rect(bounds.x + 128, middle - 3, @max(0, bounds.width - 140), 6);
     ui.fill(bar, ui.divider);
     const level = std.math.clamp((db + 60) / 60, 0, 1);
-    if (level > 0) ui.fill(ui.rect(bar.x, bar.y, bar.width * level, bar.height), color);
+    if (level > 0 and bar.width > 0) ui.fill(ui.rect(bar.x, bar.y, bar.width * level, bar.height), color);
     ui.tooltip(bounds, "Captured stereo peak, from -60 to 0 dBFS");
 }
 
@@ -192,14 +194,14 @@ fn drawInputMeter(bounds: rl.Rectangle) void {
 fn drawWaveformScrubber(audio: *AudioSession, bounds: rl.Rectangle, timer: bool) void {
     const duration = audio.timeLength();
     const mouse = ui.mousePosition();
-    const hovering = ui.hovered(bounds) and duration > 0;
+    const hovering = ui.hovered(bounds) and duration > 0 and bounds.width > 0;
     if (hovering and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and fields.active_slider == null) {
         fields.active_slider = fields.seek_id;
         seeking = true;
         fields.editing = null;
         audio.beginSeek();
     }
-    if (seeking and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
+    if (seeking and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT) and bounds.width > 0) {
         audio.seekTo(duration * std.math.clamp((mouse.x - bounds.x) / bounds.width, 0, 1));
     }
     if (hovering or seeking) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);

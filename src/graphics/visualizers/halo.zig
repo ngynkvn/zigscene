@@ -41,6 +41,7 @@ pub const Tilt = struct {
 
     fn normalized(self: Tilt) Tilt {
         const length = @sqrt(self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w);
+        if (!(length > 0) or !std.math.isFinite(length)) return .{};
         return .{ .x = self.x / length, .y = self.y / length, .z = self.z / length, .w = self.w / length };
     }
 
@@ -77,9 +78,9 @@ pub const Halo = struct {
         const release = 1 - @exp(-dt / level_release_seconds);
         for (&self.levels, 0..) |*level, i| {
             const bin = first_fft_bin + i * fft_bins_per_band;
-            if (bin >= spectrum.len) break;
-            const magnitude = spectrum[bin];
-            const target = std.math.clamp(@sqrt(magnitude) / (1 + @sqrt(magnitude)), 0, 1);
+            const magnitude = if (bin < spectrum.len) @max(0, spectrum[bin]) else 0;
+            const root = @sqrt(magnitude);
+            const target = std.math.clamp(root / (1 + root), 0, 1);
             level.* += (target - level.*) * (if (target > level.*) attack else release);
         }
     }
@@ -98,13 +99,15 @@ pub const Halo = struct {
         rl.rlTranslatef(center.x, center.y, 0);
         rl.rl.rlScalef(fit, fit, 1);
         rl.rlTranslatef(-center.x, -center.y, 0);
-        const focal = 4 * (Config.radius + Config.depth + 65);
+        const focal = 4 * extent;
+        const inner_radius = Config.radius + energy * 20 + pulse * 14;
+        const spoke_width: f32 = 1.5 + energy * 2 + (if (focus.selected(.halo)) @as(f32, 1.5) else 0);
+        const ring_width: f32 = if (focus.selected(.halo)) 2 else 1;
         var first_tip: rl.Vector2 = undefined;
         var previous_tip: rl.Vector2 = undefined;
         for (self.levels, 0..) |level, i| {
             const angle = self.phase + std.math.tau * @as(f32, @floatFromInt(i)) / bands;
             const direction = rl.Vector2{ .x = @cos(angle), .y = @sin(angle) };
-            const inner_radius = Config.radius + energy * 20 + pulse * 14;
             const outer_radius = inner_radius + 8 + level * Config.depth + pulse * 28;
             const inner = tilt.project(center, direction, inner_radius, focal);
             const tip = tilt.project(center, direction, outer_radius, focal);
@@ -113,15 +116,15 @@ pub const Halo = struct {
                 .y = Config.saturation,
                 .z = Config.brightness * std.math.clamp(0.35 + level * 0.55 + pulse * 0.15, 0, 1),
             }).into();
-            rl.DrawLineEx(inner, tip, 1.5 + energy * 2 + (if (focus.selected(.halo)) @as(f32, 1.5) else 0), focus.tint(.halo, color));
+            rl.DrawLineEx(inner, tip, spoke_width, focus.tint(.halo, color));
             if (i == 0) {
                 first_tip = tip;
             } else {
-                rl.DrawLineEx(previous_tip, tip, if (focus.selected(.halo)) 2 else 1, focus.tint(.halo, color));
+                rl.DrawLineEx(previous_tip, tip, ring_width, focus.tint(.halo, color));
             }
             previous_tip = tip;
         }
-        rl.DrawLineEx(previous_tip, first_tip, if (focus.selected(.halo)) 2 else 1, focus.tint(.halo, hsv(.{ .x = Config.hue, .y = Config.saturation, .z = Config.brightness * 0.55 }).into()));
+        rl.DrawLineEx(previous_tip, first_tip, ring_width, focus.tint(.halo, hsv(.{ .x = Config.hue, .y = Config.saturation, .z = Config.brightness * 0.55 }).into()));
     }
 };
 
@@ -175,4 +178,13 @@ test "tilt stays a unit rotation across long drags and ignores invalid input" {
     try std.testing.expectApproxEqAbs(@as(f32, 1), length, 0.0001);
     const rotated = tilt.rotate(.{ 3, 4, 0 });
     try std.testing.expectApproxEqAbs(@as(f32, 5), @sqrt(@reduce(.Add, rotated * rotated)), 0.001);
+
+    const zero = (Tilt{ .x = 0, .y = 0, .z = 0, .w = 0 }).normalized();
+    try std.testing.expectEqual(Tilt{}, zero);
+}
+
+test "halo decays trailing bands when given a short or empty spectrum" {
+    var halo: Halo = .{ .levels = @splat(0.5) };
+    halo.update(0.05, &.{});
+    for (halo.levels) |level| try std.testing.expect(level < 0.5 and level > 0);
 }

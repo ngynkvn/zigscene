@@ -23,7 +23,7 @@ fn wrapped(text: []const u8, x: f32, y: f32, width: f32, color: rl.Color, paint:
             end = next;
         }
         if (end < rest.len and rest[end] != '\n' and space > 0) end = space;
-        if (end == 0 and rest[0] != '\n') end = 1;
+        if (end == 0 and rest[0] != '\n') end = @min(rest.len, std.unicode.utf8ByteSequenceLength(rest[0]) catch 1);
         buffer[end] = 0;
         if (paint) ui.label(std.mem.span(@as([*:0]const u8, @ptrCast(&buffer))), x, y + @as(f32, @floatFromInt(lines)) * 17, 12, color);
         rest = rest[end..];

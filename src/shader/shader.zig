@@ -89,8 +89,8 @@ pub const Renderer = struct {
         self.scene_texture = rl.LoadRenderTexture(width, height);
     }
 
-    pub fn drawMarbling(self: *Renderer, viewport: Viewport, motion: Motion, tint: rl.Color) void {
-        self.marbling.draw(self.scene_texture.texture, viewport, motion, tint);
+    pub fn drawMarbling(self: *Renderer, dt: f32, viewport: Viewport, motion: Motion, tint: rl.Color) void {
+        self.marbling.draw(dt, self.scene_texture.texture, viewport, motion, tint);
     }
 
     /// Per-frame post-effect uniforms. Call inside `BeginShaderMode(program)`.
@@ -122,13 +122,13 @@ const Marbling = struct {
         return marbling;
     }
 
-    fn draw(self: *Marbling, texture: rl.rl.Texture2D, viewport: Viewport, motion: Motion, tint: rl.Color) void {
+    fn draw(self: *Marbling, dt_seconds: f32, texture: rl.rl.Texture2D, viewport: Viewport, motion: Motion, tint: rl.Color) void {
         const width = viewport.width();
         const height = viewport.height();
         if (self.flow_location < 0 or self.finish_location < 0 or tint.a == 0) return;
 
         const config = Config.Marbling;
-        const dt = std.math.clamp(rl.GetFrameTime(), 0, 0.1);
+        const dt = std.math.clamp(dt_seconds, 0, 0.1);
         const audio_speed = config.response * (motion.energy + 0.35 * motion.pulse);
         self.phase = @mod(self.phase + dt * config.speed * (1 + audio_speed), 2 * std.math.pi);
         const distortion = config.distortion * (1 + 0.25 * config.response * motion.pulse);

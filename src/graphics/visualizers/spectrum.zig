@@ -41,13 +41,15 @@ pub const FFTSpectrum = struct {
         const start = binAt(column, columns, last);
         const end = binAt(column + 1, columns, last);
         if (end - start < 1) {
-            const center = (start + end) / 2;
-            const index: usize = @intFromFloat(center);
+            const center = std.math.clamp((start + end) / 2, 0, last);
+            const index: usize = @min(@as(usize, @intFromFloat(center)), bins.len - 1);
             const next = @min(index + 1, bins.len - 1);
             return std.math.lerp(bins[index], bins[next], center - @floor(center));
         }
+        const end_index: usize = @min(@as(usize, @intFromFloat(@max(0, @floor(end)))) + 1, bins.len);
+        const start_index: usize = @min(@as(usize, @intFromFloat(@max(0, @ceil(start)))), end_index);
         var peak: f32 = 0;
-        for (bins[@intFromFloat(@ceil(start)) .. @as(usize, @intFromFloat(@floor(end))) + 1]) |bin| peak = @max(peak, bin);
+        for (bins[start_index..end_index]) |bin| peak = @max(peak, bin);
         return peak;
     }
 
@@ -69,4 +71,19 @@ test "columns cover the lower half of the spectrum in rising order" {
     // The lowest column starts at bin 1 (not DC) and the highest reaches the last bin.
     try std.testing.expectApproxEqAbs(@as(f32, 1), FFTSpectrum.columnMagnitude(&spectrum, 0, 256), 0.05);
     try std.testing.expectApproxEqAbs(@as(f32, 511), FFTSpectrum.columnMagnitude(&spectrum, 255, 256), 1);
+}
+
+test "columnMagnitude stays within bounds for tiny spectra and extreme column counts" {
+    const minimal = [_]f32{ 0, 0.75 };
+    for ([_]usize{ 1, 2, 16, 1000 }) |columns| {
+        for (0..columns) |column| {
+            try std.testing.expectApproxEqAbs(@as(f32, 0.75), FFTSpectrum.columnMagnitude(&minimal, column, columns), 0.001);
+        }
+    }
+    var wide: [512]f32 = @splat(0.25);
+    wide[511] = 0.9;
+    for ([_]usize{ 1, 2, 3, 512, 1024 }) |columns| {
+        const last_mag = FFTSpectrum.columnMagnitude(&wide, columns - 1, columns);
+        try std.testing.expect(last_mag >= 0.25 and last_mag <= 0.9);
+    }
 }

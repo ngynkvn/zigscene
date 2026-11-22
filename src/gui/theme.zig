@@ -155,13 +155,15 @@ pub fn rect(x: f32, y: f32, w: f32, h: f32) rl.Rectangle {
 }
 
 pub fn rounded(bounds: rl.Rectangle, radius: f32, color: rl.Color) void {
+    if (bounds.width <= 0 or bounds.height <= 0) return;
     rl.DrawRectangleRounded(bounds, @min(1, radius * 2 / @min(bounds.width, bounds.height)), 8, color);
 }
 
 /// A filled rounded rectangle with a one-pixel edge.
 pub fn framed(bounds: rl.Rectangle, radius: f32, body: rl.Color, edge: rl.Color) void {
+    if (bounds.width <= 0 or bounds.height <= 0) return;
     rounded(bounds, radius, edge);
-    rounded(rect(bounds.x + 1, bounds.y + 1, bounds.width - 2, bounds.height - 2), @max(0, radius - 1), body);
+    if (bounds.width > 2 and bounds.height > 2) rounded(rect(bounds.x + 1, bounds.y + 1, bounds.width - 2, bounds.height - 2), @max(0, radius - 1), body);
 }
 
 pub fn fill(bounds: rl.Rectangle, color: rl.Color) void {

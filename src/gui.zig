@@ -342,7 +342,7 @@ fn drawPanel(script: *ScriptScene, audio: *AudioSession) void {
     const view = viewport();
     const content_h = contentHeight(active_tab);
     const max_scroll = @max(0, content_h - view.height);
-    scroll = std.math.clamp(scroll, 0, max_scroll);
+    scroll = if (std.math.isFinite(scroll)) std.math.clamp(scroll, 0, max_scroll) else 0;
     // The scrollbar is draggable as well as wheel-controlled.
     const track = ui.rect(p.x + p.width - 14, view.y, 8, view.height);
     if (max_scroll > 0 and fields.active_slider == null and ui.hovered(track) and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) {
@@ -351,7 +351,8 @@ fn drawPanel(script: *ScriptScene, audio: *AudioSession) void {
     }
     if (max_scroll > 0 and fields.active_slider == 2000) {
         const thumb_h = @max(24, view.height * view.height / content_h);
-        scroll = std.math.clamp((ui.mousePosition().y - view.y - thumb_h / 2) / (view.height - thumb_h), 0, 1) * max_scroll;
+        const travel = view.height - thumb_h;
+        if (travel > 0) scroll = std.math.clamp((ui.mousePosition().y - view.y - thumb_h / 2) / travel, 0, 1) * max_scroll;
     }
     ui.beginScissor(view);
     switch (active_tab) {
