@@ -16,9 +16,17 @@ pub const volume_id = 1001;
 pub var active_slider: ?usize = null;
 /// The value row whose number is being typed, if any.
 pub var editing: ?usize = null;
+var editing_original: f32 = 0;
 var editing_buffer: [128]u8 = @splat(0);
 /// The scene whose Lua-owned settings are locked; set each frame.
 pub var script: ?*Scene = null;
+
+fn startEditing(id: usize, current: f32) void {
+    editing = id;
+    editing_original = current;
+    @memset(&editing_buffer, 0);
+    _ = std.mem.printSentinel(&editing_buffer, "{d:.3}", .{current}, 0) catch unreachable;
+}
 
 fn rowVisible(y: f32, view: rl.Rectangle) bool {
     return y >= view.y and y + geometry.slider_top + geometry.slider_height <= view.y + view.height;
@@ -43,6 +51,10 @@ pub fn field(id: usize, label: [:0]const u8, value: *f32, range: [2]f32, view: r
         if (rl.IsKeyPressed(rl.KEY_HOME)) value.* = range[0];
         if (rl.IsKeyPressed(rl.KEY_END)) value.* = range[1];
     }
+    if (editing == id and rl.IsKeyPressed(rl.KEY_ESCAPE)) {
+        value.* = editing_original;
+        editing = null;
+    }
     if (editing == id) {
         if (ui.valueBox(box, &editing_buffer, value) or rl.IsKeyPressed(rl.KEY_TAB) or
             (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and !ui.hovered(box))) editing = null;
@@ -57,18 +69,10 @@ pub fn field(id: usize, label: [:0]const u8, value: *f32, range: [2]f32, view: r
         ui.label(number, box.x + box.width - 8 - ui.textWidth(number, 12), box.y + 6, 12, if (locked) ui.faint else ui.text);
         if (over_box) {
             ui.requestCursor(rl.MOUSE_CURSOR_IBEAM);
-            if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) {
-                editing = id;
-                @memset(&editing_buffer, 0);
-                _ = std.mem.printSentinel(&editing_buffer, "{d:.3}", .{value.*}, 0) catch unreachable;
-            }
+            if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) startEditing(id, value.*);
         }
     }
-    if (focused and !was_editing and editing == null and rl.IsKeyPressed(rl.KEY_ENTER)) {
-        editing = id;
-        @memset(&editing_buffer, 0);
-        _ = std.mem.printSentinel(&editing_buffer, "{d:.3}", .{value.*}, 0) catch unreachable;
-    }
+    if (focused and !was_editing and editing == null and rl.IsKeyPressed(rl.KEY_ENTER)) startEditing(id, value.*);
     // The reset icon appears only once a value differs from its default.
     const reset = ui.rect(view.x + view.width - 28, y, 24, 24);
     if (row_enabled and State.changed(value) and ui.iconButton(reset, .reset, "Reset this value to its default", false, true)) {

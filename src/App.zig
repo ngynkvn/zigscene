@@ -37,6 +37,7 @@ layers: graphics.Builtin = .{},
 applied_window_opacity: f32 = -1,
 applied_fps_limit: i32 = -1,
 applied_always_on_top: ?bool = null,
+applied_exit_key: c_int = rl.rl.KEY_ESCAPE,
 
 pub fn create(options: cli.Options) App {
     // Normal launches start opaque even if the previous session was translucent.
@@ -206,6 +207,13 @@ fn applyFpsLimit(self: *App) void {
     self.applied_fps_limit = limit;
 }
 
+fn applyExitKey(self: *App) void {
+    const key: c_int = if (self.performance.active or gui.editingValue()) rl.rl.KEY_NULL else rl.rl.KEY_ESCAPE;
+    if (key == self.applied_exit_key) return;
+    rl.rl.SetExitKey(key);
+    self.applied_exit_key = key;
+}
+
 fn applyWindowOpacity(self: *App) void {
     const override = pet.compact() or self.performance.active;
     const opacity = if (override) 1 else std.math.clamp(Config.Window.opacity, 0.15, 1.0);
@@ -286,6 +294,7 @@ fn renderWindow(self: *App, viewport: Viewport, focus: Highlight) f64 {
         debug.render();
         ui.endDrawing();
     }
+    self.applyExitKey();
     const present_start = rl.rl.GetTime();
     rl.EndDrawing();
     return present_start;

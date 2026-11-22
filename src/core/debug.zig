@@ -43,7 +43,7 @@ pub fn record(timings: Timings) void {
 
 // Sits left of the canvas's Fit scene button rather than on top of it.
 fn badgeBounds() rl.Rectangle {
-    return ui.rect(ui.width() - 300, geometry.panel_top + 10, 196, 26);
+    return ui.rect(@max(12, ui.width() - 300), geometry.panel_top + 10, 196, 26);
 }
 
 fn panelBounds() rl.Rectangle {
@@ -86,4 +86,34 @@ fn drawLine(panel: rl.Rectangle, y: f32, comptime format: []const u8, args: anyt
     var buffer: [128]u8 = undefined;
     const line = std.mem.printSentinel(&buffer, format, args, 0) catch return;
     ui.label(line, panel.x + 12, panel.y + y, 12, ui.text);
+}
+
+test "debug timings average over each quarter-second window and reset" {
+    const old_latest = latest;
+    const old_displayed = displayed;
+    const old_accumulated = accumulated;
+    const old_count = frame_count;
+    const old_elapsed = elapsed;
+    defer {
+        latest = old_latest;
+        displayed = old_displayed;
+        accumulated = old_accumulated;
+        frame_count = old_count;
+        elapsed = old_elapsed;
+    }
+    displayed = .{};
+    accumulated = .{};
+    frame_count = 0;
+    elapsed = 0;
+
+    record(.{ .audio = 0.01, .scene = 0.02, .ui = 0.03, .present = 0.04 });
+    try std.testing.expectEqual(@as(f64, 0), displayed.audio);
+    try std.testing.expectEqual(@as(usize, 1), frame_count);
+
+    record(.{ .audio = 0.03, .scene = 0.04, .ui = 0.05, .present = 0.08 });
+    try std.testing.expectEqual(@as(usize, 0), frame_count);
+    try std.testing.expectApproxEqAbs(@as(f64, 20), displayed.audio, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f64, 30), displayed.scene, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f64, 40), displayed.ui, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f64, 60), displayed.present, 0.0001);
 }

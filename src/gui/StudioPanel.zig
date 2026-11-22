@@ -77,6 +77,7 @@ fn textInput(view: rl.Rectangle, y: f32, buffer: []u8) void {
         text_editing = false;
         return;
     }
+    if (text_editing and rl.IsKeyPressed(rl.KEY_ESCAPE)) text_editing = false;
     if (ui.textBox(bounds, buffer, text_editing)) text_editing = !text_editing;
     if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and !ui.hovered(bounds)) text_editing = false;
 }

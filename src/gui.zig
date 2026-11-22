@@ -173,7 +173,6 @@ pub fn openAudio(audio: *AudioSession) void {
     StudioPanel.text_editing = false;
     const picked = @import("audio/Picker.zig").open() catch {
         path_entry = true;
-        rl.SetExitKey(rl.KEY_NULL);
         return;
     };
     if (picked) |path| audio.playFile(path);
@@ -217,7 +216,6 @@ fn drawPathEntry(audio: *AudioSession) void {
         audio.playFile(std.mem.sliceTo(&path_buffer, 0));
         path_entry = false;
     }
-    if (!path_entry) rl.SetExitKey(rl.KEY_ESCAPE);
 }
 
 fn headerBounds() rl.Rectangle {

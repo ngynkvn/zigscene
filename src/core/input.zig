@@ -101,6 +101,7 @@ pub fn process(state: *State, audio: *AudioSession, script: *ScriptScene) void {
         }
         const command = rl.rl.IsKeyDown(rl.rl.KEY_LEFT_CONTROL) or rl.rl.IsKeyDown(rl.rl.KEY_RIGHT_CONTROL) or rl.rl.IsKeyDown(rl.rl.KEY_LEFT_SUPER) or rl.rl.IsKeyDown(rl.rl.KEY_RIGHT_SUPER);
         if (command and rl.rl.IsKeyPressed(rl.rl.KEY_O)) gui.openAudio(audio);
+        debug.frame();
     }
 
     const shift_held = rl.rl.IsKeyDown(rl.rl.KEY_LEFT_SHIFT) or rl.rl.IsKeyDown(rl.rl.KEY_RIGHT_SHIFT);
@@ -123,8 +124,6 @@ pub fn process(state: *State, audio: *AudioSession, script: *ScriptScene) void {
         event.onSwipe(.vertical, wheelMove.y);
         if (!gui.pointerOverUi()) zoom(&state.camera, wheelMove.y);
     }
-
-    debug.frame();
 }
 
 test "space smoothing ignores editing and never writes the saved setting" {
