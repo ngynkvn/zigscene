@@ -415,6 +415,64 @@ test "file watcher reloads edits, keeps a working scene after errors, and honors
     try expect(scene.runtime == null);
 }
 
+test "file watcher skips reading an unchanged file but still sees real edits" {
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const io = std.testing.io;
+    const path = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/scene.lua", .{temporary.sub_path});
+    defer std.testing.allocator.free(path);
+    const old: std.Io.Timestamp = .{ .nanoseconds = std.Io.Timestamp.now(io, .real).nanoseconds - 3600 * std.time.ns_per_s };
+    // Backdates the file so it is outside the recent-modification window.
+    const age = struct {
+        fn apply(dir: std.Io.Dir, test_io: std.Io, time: std.Io.Timestamp) !void {
+            const file = try dir.openFile(test_io, "scene.lua", .{ .mode = .read_write });
+            defer file.close(test_io);
+            try file.setTimestamps(test_io, .{ .modify_timestamp = .{ .new = time } });
+        }
+    }.apply;
+    var scene: Scene = .{};
+    defer scene.deinit();
+    var tick = frame;
+    tick.dt = 1;
+    try temporary.dir.writeFile(io, .{ .sub_path = "scene.lua", .data = "return {name='First'}" });
+    try age(temporary.dir, io, old);
+    scene.loadFile(path);
+    try strings("First", scene.name());
+    try std.testing.expectEqual(@as(u32, 1), scene.file_reads);
+    // Old and untouched: polling only stats the file.
+    for (0..5) |_| scene.update(tick);
+    try std.testing.expectEqual(@as(u32, 1), scene.file_reads);
+    // A different size is noticed even though the timestamp is restored.
+    try temporary.dir.writeFile(io, .{ .sub_path = "scene.lua", .data = "return {name='Second one'}" });
+    try age(temporary.dir, io, old);
+    scene.update(tick);
+    try strings("Second one", scene.name());
+    try std.testing.expectEqual(@as(u32, 2), scene.file_reads);
+    // Same size but a newer timestamp is also noticed.
+    try temporary.dir.writeFile(io, .{ .sub_path = "scene.lua", .data = "return {name='Third  one'}" });
+    try age(temporary.dir, io, .{ .nanoseconds = old.nanoseconds + 60 * std.time.ns_per_s });
+    scene.update(tick);
+    try strings("Third  one", scene.name());
+    try std.testing.expectEqual(@as(u32, 3), scene.file_reads);
+    for (0..3) |_| scene.update(tick);
+    try std.testing.expectEqual(@as(u32, 3), scene.file_reads);
+    // A just-written file may be edited again within one timestamp tick, so it is read on every poll.
+    try temporary.dir.writeFile(io, .{ .sub_path = "scene.lua", .data = "return {name='Fresh one'}" });
+    scene.update(tick);
+    scene.update(tick);
+    try strings("Fresh one", scene.name());
+    try std.testing.expectEqual(@as(u32, 5), scene.file_reads);
+    // Deleting the file reports an error and recovers once it returns, even with old metadata.
+    try temporary.dir.deleteFile(io, "scene.lua");
+    scene.update(tick);
+    try expect(scene.errorMessage().len > 0);
+    try temporary.dir.writeFile(io, .{ .sub_path = "scene.lua", .data = "return {name='Back'}" });
+    try age(temporary.dir, io, old);
+    scene.update(tick);
+    try strings("Back", scene.name());
+    try expect(scene.errorMessage().len == 0);
+}
+
 test "scene file size limit preserves the running scene and recovers after a smaller edit" {
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
