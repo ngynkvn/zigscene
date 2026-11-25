@@ -47,11 +47,13 @@ fn write(dir: std.Io.Dir, io: std.Io, filename: []const u8) !void {
     var buffer: [16384]u8 = undefined;
     const contents = try encode(&buffer);
     if (std.fs.path.dirname(filename)) |parent| try dir.createDirPath(io, parent);
-    const temporary = try std.fmt.allocPrint(allocator, "{s}.tmp", .{filename});
-    defer allocator.free(temporary);
-    defer dir.deleteFile(io, temporary) catch {};
-    try dir.writeFile(io, .{ .sub_path = temporary, .data = contents });
-    try dir.rename(temporary, dir, filename, io);
+    // Each save writes its own uniquely named temporary file, so two running
+    // instances never truncate or rename each other's partial output. The
+    // rename is atomic: readers see the old or new settings, never a mix.
+    var atomic = try dir.createFileAtomic(io, filename, .{ .replace = true });
+    defer atomic.deinit(io);
+    try atomic.file.writeStreamingAll(io, contents);
+    try atomic.replace(io);
 }
 
 pub fn decode(contents: []const u8) void {
@@ -96,6 +98,53 @@ test "preferences round trip every registered value through a file" {
     for (settings.entries, expected) |entry, value| try std.testing.expectEqual(value.value, entry.get());
     // Replacing an existing file exercises the save path used on subsequent exits.
     try write(tmp.dir, io, "nested/settings.conf");
+}
+
+test "concurrent saves never collide and leave only the settings file behind" {
+    const before = settings.snapshot();
+    defer restore(before);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const Saver = struct {
+        fn run(dir: std.Io.Dir, test_io: std.Io, failures: *std.atomic.Value(u32)) void {
+            for (0..50) |_| write(dir, test_io, "settings.conf") catch {
+                _ = failures.fetchAdd(1, .monotonic);
+            };
+        }
+    };
+    var failures = std.atomic.Value(u32).init(0);
+    var threads: [4]std.Thread = undefined;
+    for (&threads) |*thread| thread.* = try std.Thread.spawn(.{}, Saver.run, .{ tmp.dir, io, &failures });
+    for (threads) |thread| thread.join();
+    try std.testing.expectEqual(@as(u32, 0), failures.load(.monotonic));
+    // Every temporary was renamed or removed: only the final file remains.
+    var walker = tmp.dir.iterate();
+    var count: usize = 0;
+    while (try walker.next(io)) |entry| {
+        try std.testing.expectEqualStrings("settings.conf", entry.name);
+        count += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1), count);
+    const contents = try tmp.dir.readFileAlloc(io, "settings.conf", std.testing.allocator, .limited(64 * 1024));
+    defer std.testing.allocator.free(contents);
+    var buffer: [16384]u8 = undefined;
+    try std.testing.expectEqualStrings(try encode(&buffer), contents);
+}
+
+test "a failed save leaves the previous settings intact" {
+    const before = settings.snapshot();
+    defer restore(before);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.conf", .data = "audio.volume=0.25\n" });
+    // A directory cannot be replaced by a file, so the save fails.
+    try tmp.dir.createDir(io, "blocked", .default_dir);
+    try std.testing.expect(std.meta.isError(write(tmp.dir, io, "blocked")));
+    const contents = try tmp.dir.readFileAlloc(io, "settings.conf", std.testing.allocator, .limited(1024));
+    defer std.testing.allocator.free(contents);
+    try std.testing.expectEqualStrings("audio.volume=0.25\n", contents);
 }
 
 test "preferences clamp ranges and ignore unknown or malformed values" {
