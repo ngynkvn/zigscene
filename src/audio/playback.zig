@@ -108,11 +108,26 @@ pub fn loadFile(path: []const u8) bool {
 }
 
 const PreviewDecoder = opaque {};
-extern fn zigscene_preview_open(path: [*:0]const u8, kind: c_int, frames: *u64, channels: *c_uint, rate: *c_uint) ?*PreviewDecoder;
+// Keep these values in sync with the C bridge in preview_decoder.c.
+const PreviewFormat = enum(c_int) {
+    mp3,
+    wav,
+    ogg,
+    flac,
+
+    fn fromPath(path: []const u8) ?PreviewFormat {
+        const extension = std.fs.path.extension(path);
+        if (std.ascii.eqlIgnoreCase(extension, ".mp3")) return .mp3;
+        if (std.ascii.eqlIgnoreCase(extension, ".wav")) return .wav;
+        if (std.ascii.eqlIgnoreCase(extension, ".ogg")) return .ogg;
+        if (std.ascii.eqlIgnoreCase(extension, ".flac")) return .flac;
+        return null;
+    }
+};
+extern fn zigscene_preview_open(path: [*:0]const u8, kind: PreviewFormat, frames: *u64, channels: *c_uint, rate: *c_uint) ?*PreviewDecoder;
 extern fn zigscene_preview_read(decoder: *PreviewDecoder, out: [*]f32, capacity: c_uint) c_uint;
 extern fn zigscene_preview_close(decoder: *PreviewDecoder) void;
 
-/// Common formats decode in fixed chunks; other raylib formats retain their fallback.
 const Cancellation = std.atomic.Value(bool);
 fn buildWaveform(path: [*:0]const u8, out: *WaveformPreview) void {
     buildCancelable(path, out, null);
@@ -120,11 +135,11 @@ fn buildWaveform(path: [*:0]const u8, out: *WaveformPreview) void {
 fn cancelled(cancel: ?*const Cancellation) bool {
     return if (cancel) |flag| flag.load(.acquire) else false;
 }
+
+/// Common native formats decode in fixed chunks; other formats use raylib's whole-file loader.
 fn buildCancelable(path: [*:0]const u8, out: *WaveformPreview, cancel: ?*const Cancellation) void {
     if (cancelled(cancel)) return;
-    const extension = std.fs.path.extension(std.mem.span(path));
-    const kind: ?c_int = if (std.ascii.eqlIgnoreCase(extension, ".mp3")) 0 else if (std.ascii.eqlIgnoreCase(extension, ".wav")) 1 else if (std.ascii.eqlIgnoreCase(extension, ".ogg")) 2 else null;
-    if (if (native) kind else null) |format| {
+    if (if (native) PreviewFormat.fromPath(std.mem.span(path)) else null) |format| {
         var frames: u64 = 0;
         var channels: c_uint = 0;
         var rate: c_uint = 0;
@@ -494,6 +509,17 @@ test "seeking after playback resets the buffer cursor and preserves pause" {
     try std.testing.expect(IsMusicStreamPlaying());
 }
 
+fn expectMatchingPreviews(expected: *const WaveformPreview, actual: *const WaveformPreview) !void {
+    try std.testing.expectEqual(expected.len, actual.len);
+    for (expected.bins[0..expected.len], actual.bins[0..actual.len]) |want, got| {
+        try std.testing.expectEqual(want.peak, got.peak);
+        try std.testing.expectEqual(want.sample_count, got.sample_count);
+        try std.testing.expectApproxEqAbs(want.square_sum, got.square_sum, 1e-10);
+        try std.testing.expectApproxEqAbs(want.rms(), got.rms(), 1e-7);
+        for (want.band_square_sum, got.band_square_sum) |x, y| try std.testing.expectApproxEqAbs(x, y, 1e-10);
+    }
+}
+
 test "streaming WAV preview matches raylib decoding and handles missing files" {
     if (!native) return;
     // raylib logs to stdout, which Zig uses for its test-runner protocol.
@@ -524,18 +550,51 @@ test "streaming WAV preview matches raylib decoding and handles missing files" {
     buildWaveform(path, &actual);
     buildWaveformFallback(path, &expected);
     try std.testing.expectEqual(@as(usize, WaveformPreview.bin_count), actual.len);
-    for (actual.bins, expected.bins) |a, b| {
-        try std.testing.expectEqual(b.peak, a.peak);
-        try std.testing.expectEqual(b.sample_count, a.sample_count);
-        try std.testing.expectApproxEqAbs(b.square_sum, a.square_sum, 1e-10);
-        for (a.band_square_sum, b.band_square_sum) |x, y| try std.testing.expectApproxEqAbs(x, y, 1e-10);
-    }
+    try expectMatchingPreviews(&expected, &actual);
     try tmp.dir.deleteFile(std.testing.io, "preview.wav");
     actual.clear();
     buildWaveform(path, &actual);
     try std.testing.expectEqual(@as(usize, 0), actual.len);
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "preview.wav", .data = "invalid wave" });
     buildWaveform(path, &actual);
+    try std.testing.expectEqual(@as(usize, 0), actual.len);
+}
+
+test "streaming FLAC preview matches whole-file decoding across chunks" {
+    if (!native) return;
+    try std.testing.expectEqual(@as(?PreviewFormat, .flac), PreviewFormat.fromPath("preview.flac"));
+    try std.testing.expectEqual(@as(?PreviewFormat, .flac), PreviewFormat.fromPath("preview.FLAC"));
+
+    rl.rl.SetTraceLogLevel(rl.rl.LOG_NONE);
+    defer rl.rl.SetTraceLogLevel(rl.rl.LOG_INFO);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const mixed_case = try std.fmt.allocPrintSentinel(std.testing.allocator, ".zig-cache/tmp/{s}/preview.FlAc", .{tmp.sub_path}, 0);
+    defer std.testing.allocator.free(mixed_case);
+    const reference = try std.fmt.allocPrintSentinel(std.testing.allocator, ".zig-cache/tmp/{s}/reference.flac", .{tmp.sub_path}, 0);
+    defer std.testing.allocator.free(reference);
+    // Synthetic tones in 9,007 stereo frames at 48 kHz, encoded as 24-bit FLAC.
+    const flac = @embedFile("testdata/preview.flac");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "reference.flac", .data = flac });
+    var expected: WaveformPreview = .{};
+    buildWaveformFallback(reference, &expected);
+    // LoadWave accepts only .flac or .FLAC, so successful mixed-case decoding proves we streamed.
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "preview.FlAc", .data = flac });
+
+    var actual: WaveformPreview = .{};
+    buildWaveform(mixed_case, &actual);
+    try std.testing.expectEqual(@as(usize, WaveformPreview.bin_count), actual.len);
+    var sample_count: usize = 0;
+    for (actual.bins[0..actual.len]) |bin| sample_count += bin.sample_count;
+    try std.testing.expectEqual(@as(usize, 9007 * 2), sample_count);
+    try expectMatchingPreviews(&expected, &actual);
+
+    try tmp.dir.deleteFile(std.testing.io, "preview.FlAc");
+    actual.clear();
+    buildWaveform(mixed_case, &actual);
+    try std.testing.expectEqual(@as(usize, 0), actual.len);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "preview.FlAc", .data = "invalid FLAC" });
+    buildWaveform(mixed_case, &actual);
     try std.testing.expectEqual(@as(usize, 0), actual.len);
 }
 
