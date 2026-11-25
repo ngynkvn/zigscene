@@ -166,10 +166,10 @@ The seek waveform summarizes the whole track separately from live analysis.
 [`WaveformPreview.zig`](src/audio/WaveformPreview.zig) preserves peaks, RMS, and
 bass/mid/high bands in up to 8,192 bins, with filters at the source sample rate.
 
-Native MP3, WAV, and OGG previews decode in fixed-size chunks through
+Native MP3, WAV, OGG, and FLAC previews decode in fixed-size chunks through
 [`preview_decoder.c`](src/audio/preview_decoder.c), which reuses raylib's decoder
 implementations. `WaveformPreview.Builder` keeps filter state across chunks and
-maps frames into bins using the total source frame count. WAV and OGG retain
+maps frames into bins using the total source frame count. WAV, OGG, and FLAC retain
 raylib's 16-bit conversion. Browser builds and other formats retain whole-file
 decoding.
 
@@ -185,7 +185,7 @@ background preview job and at most one pending request:
 4. After joining the active worker, the render thread starts the newest pending
    request. Shutdown drops that request and joins any active worker.
 
-Chunked MP3, WAV, and OGG decoders check an atomic cancellation flag between
+The preview worker checks an atomic cancellation flag between decoded
 chunks so track switches and shutdown stop promptly; opening a file or running
 the whole-file fallback still finishes before the worker joins. Thread-start
 failures build inline only when no worker is active. Browser and single-threaded

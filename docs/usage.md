@@ -15,13 +15,14 @@ For installation, start with [Getting started](../README.md#getting-started).
 
 Choose **Open audio** (or **Ctrl/Cmd+O**) to browse for an MP3, WAV, or OGG, or
 drop one onto the window. On minimal Linux desktops without a graphical
-chooser, Open audio provides a full-path entry instead.
+chooser, Open audio provides a full-path entry instead. On native builds, you
+can also drop a FLAC file onto the window or pass its path on the command line.
 
 Click **×** on the welcome dialog to dismiss it for the current session.
 
 Opening or dropping a new file switches back
 from live capture to file playback. If you drop several audio files at once,
-only the last one loads. FLAC support is disabled in the bundled raylib build.
+only the last one loads.
 
 The player at the bottom of the window provides:
 
@@ -58,9 +59,9 @@ Colored thickness shows each band's relative RMS. Steep 24 dB-per-octave
 filters split the bands, so colors blend only near the crossovers. The preview uses the source file's sample rate and up to 8,192 bins,
 then combines bins for the display without skipping transients.
 
-Native MP3/WAV/OGG previews build in the background. A preview may take a moment
-to appear, especially after switching tracks. For decoding and caching details,
-see [Audio and the seek waveform](../ARCHITECTURE.md#audio-and-the-seek-waveform).
+Native MP3, WAV, OGG, and FLAC previews build in the background. A preview may
+take a moment to appear, especially after switching tracks. For decoding and
+caching details, see [Audio and the seek waveform](../ARCHITECTURE.md#audio-and-the-seek-waveform).
 
 ## Capture live audio
 
@@ -308,8 +309,9 @@ selection also lasts only for the session.
 
 ### A file does not load
 
-Use an MP3, WAV, or OGG file and read the error in the player. The bundled build
-does not enable FLAC. Dropping another file retries playback. A failed load keeps the current audio source.
+Read the error in the player. Try an MP3, WAV, or OGG file, or drop a FLAC file
+onto the native app. Dropping another file retries playback. A failed load keeps
+the current audio source.
 
 ### Capture fails or is silent
 
