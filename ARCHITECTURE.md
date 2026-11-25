@@ -240,9 +240,12 @@ the candidate's settings committed. Runtime update/draw errors discard that
 frame's commands/writes, unload the failed VM, restore its settings, and resume
 the built-in scene. The failed source stays selected for retry.
 
-File watching reads at most 1 MiB every 0.75 seconds and compares a content hash.
-This detects multiple edits within the same filesystem timestamp interval and
-avoids recompiling unchanged content. Failed content is remembered too, avoiding
+File watching polls every 0.75 seconds with one `stat` call. A file whose inode,
+size and modification time match the last read, and which was already older than two
+seconds when read, is not opened again. Otherwise the poll reads at most 1 MiB and
+compares a content hash. Files modified within the last two seconds are always
+re-read, so multiple edits within one coarse filesystem timestamp are still
+detected, and unchanged content is not recompiled. Failed content is remembered too, avoiding
 repeated compilation every frame. Manual reload bypasses the hash. Embedded
 examples use exactly the same loader without filesystem watching.
 
@@ -327,8 +330,9 @@ and UI scale, persist in a `name=value` file driven by the scripting registry.
 See the [settings file locations](docs/usage.md#saved-settings) for each platform.
 Loading happens before window creation; unknown or malformed values are ignored
 and finite numeric values are clamped to their registered ranges. Missing or
-unreadable files do not prevent startup. Saving replaces the file through a
-temporary file after Lua teardown restores its owned settings, so script
+unreadable files do not prevent startup. Saving writes a uniquely named temporary file in the settings directory and
+atomically renames it over the settings file, so concurrent instances never
+share a temporary and a failed save leaves the previous file intact. This happens after Lua teardown restores its owned settings, so script
 overrides do not become user preferences. Browser settings remain session-local.
 Changing a slider does not rewrite a Lua script. FPS 0 means uncapped.
 Normal launches reset background opacity to `1` after preferences load.

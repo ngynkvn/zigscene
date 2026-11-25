@@ -59,8 +59,9 @@ The inspector and color controls then make the existing visual capabilities easi
   compile the shaders in a browser, or exercise dropped-file playback.
 - Extend decoder parity fixtures to MP3, OGG, multichannel input, and fallback formats.
   The streaming decoder parity test currently uses a stereo WAV fixture.
-- Make script reload checks cheaper for unchanged files before supporting large scene libraries:
-  the watcher currently reads and hashes the source every 0.75 seconds on the frame thread.
+- Script reload checks are now cheap for unchanged files: the watcher stats the file and re-reads only
+  when its metadata changed or it was modified within the last two seconds. Large scene libraries
+  would still poll one file at a time on the frame thread.
 - Refresh stale local guidance: `CLAUDE.md` still describes an older Zig version, architecture,
   and profiling option names. Keep historical notes clearly separate from current documentation.
 

@@ -46,7 +46,7 @@ react normally).
 
 ### Reload a file
 
-External files auto-reload on content changes, checked every 0.75 seconds. Toggle
+External files auto-reload on content changes, checked every 0.75 seconds with a cheap file-metadata check; unchanged files are not re-read. Toggle
 **Auto reload** off to edit without applying changes; press **F5** or **Reload**
 to apply manually. Embedded examples have no watched file: drop their source or
 use `--scene=...` to edit them live. Relative paths resolve against the app's
