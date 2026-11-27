@@ -85,7 +85,8 @@ native buffer configuration with a single buffer while preserving scene detail.
 
 | Area | Responsibility |
 | --- | --- |
-| [`src/audio/Session.zig`](src/audio/Session.zig) | Playback/capture/seek transitions and user notices |
+| [`src/audio/Session.zig`](src/audio/Session.zig) | Playback/capture/seek transitions, track queue orchestration, A/B looping and user notices |
+| [`src/audio/Queue.zig`](src/audio/Queue.zig) | Session track queue, repeat modes and A/B loop bounds without raylib state |
 | [`src/audio/processor.zig`](src/audio/processor.zig) | Mono waveform smoothing, FFT, RMS and beat detection |
 | [`src/audio/SampleQueue.zig`](src/audio/SampleQueue.zig) | Bounded stereo PCM transfer from callbacks to analysis |
 | [`src/audio/playback.zig`](src/audio/playback.zig) | File playback, refill worker control, and preview-job lifetime |
@@ -103,7 +104,7 @@ native buffer configuration with a single buffer while preserving scene detail.
 | [`src/graphics/Motion.zig`](src/graphics/Motion.zig) | Frame-rate independent energy/beat envelope |
 | [`src/shader/shader.zig`](src/shader/shader.zig) | Scene texture and embedded GLSL shader lifetime |
 | [`src/gui.zig`](src/gui.zig) | Tabs, panel scrolling and resizing, and dialog coordination |
-| [`src/gui/Player.zig`](src/gui/Player.zig) | Player dock, volume and seek waveform |
+| [`src/gui/Player.zig`](src/gui/Player.zig) | Player dock, queue transport, repeat, A/B loop markers, volume and seek waveform |
 | [`src/gui/fields.zig`](src/gui/fields.zig) | Shared sliders, value rows and edit state |
 | [`src/gui/theme.zig`](src/gui/theme.zig) | Palette, font atlases, logical UI scale and matching hit coordinates |
 | [`src/core/debug.zig`](src/core/debug.zig) | FPS/frame timing and CPU-stage diagnostics |
@@ -127,6 +128,13 @@ rendering, Lua, and window event stalls. Playback controls and decoder access sh
 a mutex; replacing a file or shutting down joins the worker before unloading it.
 Playback is primed on play/resume. Browsers, and native worker-start failures,
 retain frame-driven refills. The worker never calls UI or graphics APIs.
+
+Multi-file drops populate [`Queue.zig`](src/audio/Queue.zig) (up to 64 paths,
+heap-owned to keep `Session` small on browser stacks). Raylib handles native
+stream looping when repeating a single active track without an A/B loop;
+otherwise `playback.zig` records natural end-of-track transitions atomically in
+`refill` so `Session.update()` advances through the queue, enforces A/B loop
+wraps, or stops cleanly while keeping the active track if a queued file fails.
 
 ### Live analysis
 

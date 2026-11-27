@@ -21,23 +21,29 @@ can also drop a FLAC file onto the window or pass its path on the command line.
 Click **×** on the welcome dialog to dismiss it for the current session.
 
 Opening or dropping a new file switches back
-from live capture to file playback. If you drop several audio files at once,
-only the last one loads.
+from live capture to file playback. Dropping multiple audio files queues up to
+64 tracks in drop order, starting with the first playable file; if none can be
+opened, the active source stays unchanged.
 
 The player at the bottom of the window provides:
 
 | Control | Action |
 | --- | --- |
 | Round **Play / Pause** button, **Space**, or **P** | Pause or resume the loaded track |
+| **Previous / Next** icons, **[**, or **]** | Step through queued tracks (unreadable entries are skipped while keeping the active track) |
+| **Repeat** button or **R** | Cycle **Repeat all** (default), **Repeat 1**, and **No repeat** |
+| **A/B** button or **L** | Set loop start **A**, then loop end **B**, then clear (right-click or **Shift+L** clears immediately) |
 | **Open audio** | Choose another track |
 | **Volume** | Change the output volume |
-| Waveform | Drag to seek; hover to preview a time |
+| Waveform | Drag to seek; hover to preview a time; shows active **A/B** loop markers and shaded range |
 | **Devices** | Choose the live-capture source |
 | **Capture / M** | Start or stop the selected capture source |
 
-The track name and playback state appear beside the play button. Elapsed and
-total time sit at either end of the waveform (on the waveform in small windows).
-Loading and capture errors appear in the player with a **Dismiss** button.
+The track name, playback state, and queue position (when multiple tracks are
+queued) appear beside the play button. Elapsed and total time sit at either end
+of the waveform (on the waveform in small windows). Switching tracks clears any
+active A/B loop. Loading and capture errors appear in the player with a
+**Dismiss** button.
 
 Click **Hide player** at the top-right of the player to give the scene more
 space. Playback and the **P** / **M** shortcuts keep working. **Expand
@@ -248,6 +254,9 @@ for what those timings measure.
 | **Ctrl/Cmd+Shift+Z** or **Ctrl/Cmd+Y** | Redo a visual edit |
 | Right-click a control | Restore its default value |
 | **Space / P** | Play/pause a loaded file (Space activates a focused control) |
+| **[ / ]** | Previous / next track in the dropped queue |
+| **R** | Cycle repeat mode (**Repeat all**, **Repeat 1**, **No repeat**) |
+| **L** / **Shift+L** | Step A/B loop (**Set A** → **Set B** → **Clear**) / clear A/B loop |
 | **Ctrl/Cmd+O** | Open an audio file |
 | **Tab / Shift+Tab** | Move keyboard focus forward/backward |
 | **Enter / Space** | Activate the focused button |
