@@ -1,6 +1,6 @@
-//! The transport dock: playback, capture and volume controls above a
-//! seekable waveform. Requests that belong to the wider workspace are
-//! returned to the caller rather than acted on here.
+//! The transport dock: playback, queue, repeat, A/B loop, capture and volume
+//! controls above a seekable waveform. Requests that belong to the wider
+//! workspace are returned to the caller rather than acted on here.
 const std = @import("std");
 const builtin = @import("builtin");
 const rl = @import("raylib");
@@ -64,6 +64,44 @@ fn playButton(audio: *AudioSession, bounds: rl.Rectangle, file: bool) void {
     if (ui.activate(bounds, "Playback", enabled)) audio.togglePlayback();
 }
 
+fn prevButton(audio: *AudioSession, bounds: rl.Rectangle) void {
+    if (ui.iconButton(bounds, .prev_track, "Previous track ([)", false, !modal and audio.canPreviousTrack())) audio.previousTrack();
+}
+
+fn nextButton(audio: *AudioSession, bounds: rl.Rectangle) void {
+    if (ui.iconButton(bounds, .next_track, "Next track (])", false, !modal and audio.canNextTrack())) audio.nextTrack();
+}
+
+fn repeatButton(audio: *AudioSession, bounds: rl.Rectangle, compact: bool) void {
+    const mode = audio.repeatMode();
+    const label = if (compact) mode.compactLabel() else mode.label();
+    if (ui.button(bounds, label, mode != .off, !modal)) audio.cycleRepeat();
+    ui.tooltip(bounds, switch (mode) {
+        .all => "Repeat queue (R to cycle)",
+        .one => "Repeat current track (R to cycle)",
+        .off => "Repeat off (R to cycle)",
+    });
+}
+
+fn loopLabel(loop: AudioSession.LoopRange, compact: bool) [:0]const u8 {
+    if (loop.active()) return "A-B";
+    if (loop.a != null) return if (compact) "A.." else "Set B";
+    return "A/B";
+}
+
+fn loopButton(audio: *AudioSession, bounds: rl.Rectangle, enabled: bool, compact: bool) void {
+    const has_a = audio.loop.a != null;
+    const active = audio.loop.active();
+    if (ui.button(bounds, loopLabel(audio.loop, compact), has_a, enabled)) audio.stepLoop();
+    if (enabled and has_a and ui.hovered(bounds) and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT)) audio.clearLoop();
+    ui.tooltip(bounds, if (active)
+        "Clear A-B loop (L or right-click)"
+    else if (has_a)
+        "Set loop end B (L) / right-click to clear"
+    else
+        "Set loop start A (L)");
+}
+
 /// Speaker icon, slider and level; returns the left edge it used.
 fn drawVolume(right: f32, y: f32, slider_width: f32, enabled: bool) f32 {
     var volume_buffer: [16]u8 = undefined;
@@ -82,33 +120,53 @@ fn formatTime(buffer: []u8, seconds: f32) [:0]const u8 {
     return std.mem.printSentinel(buffer, "{d}:{d:0>2}", .{ whole / 60, whole % 60 }, 0) catch unreachable;
 }
 
+const WideRow2 = struct {
+    track: rl.Rectangle,
+    repeat: rl.Rectangle,
+    loop: rl.Rectangle,
+};
+
+fn wideRow2(dock: rl.Rectangle) WideRow2 {
+    const loop_bounds = ui.rect(dock.x + dock.width - 16 - 56, dock.y + 57, 56, 28);
+    const repeat_bounds = ui.rect(loop_bounds.x - 6 - 82, dock.y + 57, 82, 28);
+    const track_left = dock.x + 64;
+    const track_right = repeat_bounds.x - 56;
+    return .{
+        .track = ui.rect(track_left, dock.y + 52, @max(40, track_right - track_left), 38),
+        .repeat = repeat_bounds,
+        .loop = loop_bounds,
+    };
+}
+
 fn drawWide(audio: *AudioSession, dock: rl.Rectangle) void {
     const live = audio.captureActive();
     const file = audio.hasFile() and !live;
     const capture_supported = builtin.os.tag != .emscripten;
     const row = dock.y + 10;
-    playButton(audio, ui.rect(16, row, 32, 32), file);
+    prevButton(audio, ui.rect(12, row + 4, 24, 24));
+    playButton(audio, ui.rect(40, row, 32, 32), file);
+    nextButton(audio, ui.rect(76, row + 4, 24, 24));
 
     // Controls are placed from the right edge so the title gets what is left.
-    var x = dock.width - 16 - 92;
-    if (ui.button(ui.rect(x, row + 2, 92, 28), "Hide player", false, true)) {
+    var x = dock.width - 16 - 88;
+    if (ui.button(ui.rect(x, row + 2, 88, 28), "Hide player", false, true)) {
         config.Interface.show_player = false;
         return;
     }
     x = drawVolume(x - 16, row + 2, if (dock.width < 960) 72 else 96, true);
     ui.vline(x, row + 6, 20, ui.divider);
-    x -= 12 + 96;
-    if (ui.button(ui.rect(x, row + 2, 96, 28), "Open audio", false, !modal)) request = .open_audio;
-    x -= 8 + 76;
-    if (ui.button(ui.rect(x, row + 2, 76, 28), "Devices", devices_open, capture_supported)) request = .toggle_devices;
-    x -= 8 + 124;
-    if (ui.button(ui.rect(x, row + 2, 124, 28), if (live) "Stop capture / M" else if (capture_supported) "Capture / M" else "Live unavailable", live, capture_supported)) audio.toggleCapture();
+    x -= 12 + 90;
+    if (ui.button(ui.rect(x, row + 2, 90, 28), "Open audio", false, !modal)) request = .open_audio;
+    x -= 8 + 70;
+    if (ui.button(ui.rect(x, row + 2, 70, 28), "Devices", devices_open, capture_supported)) request = .toggle_devices;
+    x -= 8 + 118;
+    if (ui.button(ui.rect(x, row + 2, 118, 28), if (live) "Stop capture / M" else if (capture_supported) "Capture / M" else "Live unavailable", live, capture_supported)) audio.toggleCapture();
     if (audio.notice != null) {
-        x -= 8 + 76;
-        if (ui.button(ui.rect(x, row + 2, 76, 28), "Dismiss", false, true)) audio.notice = null;
+        x -= 8 + 72;
+        if (ui.button(ui.rect(x, row + 2, 72, 28), "Dismiss", false, true)) audio.notice = null;
     }
 
-    const title_x: f32 = 60;
+    const title_x: f32 = 110;
     const title_w = @max(0, x - 16 - title_x);
     var buffer: [256]u8 = undefined;
     if (audio.notice) |notice| {
@@ -116,8 +174,13 @@ fn drawWide(audio: *AudioSession, dock: rl.Rectangle) void {
         ui.tooltip(ui.rect(title_x, row, title_w, 32), notice);
     } else {
         var name_buffer: [512]u8 = undefined;
+        var status_buffer: [64]u8 = undefined;
         const title: [:0]const u8 = if (live) "Live input" else if (file) (std.mem.printSentinel(&name_buffer, "{s}", .{audio.filename()}, 0) catch "Audio file") else "No audio loaded";
-        const status: [:0]const u8 = if (live) (if (audio.captureMode() == .system) "System audio" else "Input device") else if (!file) "Open a file or capture live audio" else if (audio.seeking) "Seeking" else if (audio.isFilePlaying()) "Playing" else "Paused";
+        const base_status: [:0]const u8 = if (live) (if (audio.captureMode() == .system) "System audio" else "Input device") else if (!file) "Open a file or capture live audio" else if (audio.seeking) "Seeking" else if (audio.isFilePlaying()) "Playing" else "Paused";
+        const status: [:0]const u8 = if (file and audio.queueLen() > 1)
+            (std.mem.printSentinel(&status_buffer, "{s}  \u{b7}  {d} / {d}", .{ base_status, audio.queueIndex() + 1, audio.queueLen() }, 0) catch base_status)
+        else
+            base_status;
         ui.label(ui.fitted(title, 14, title_w, &buffer), title_x, row + 1, 14, ui.text);
         ui.label(status, title_x, row + 20, 11, if (live) ui.accent else ui.muted);
         // Band colors of the seek waveform, beside the status when there is room.
@@ -131,20 +194,22 @@ fn drawWide(audio: *AudioSession, dock: rl.Rectangle) void {
         }
     }
 
-    const track = ui.rect(68, dock.y + 52, dock.width - 136, 38);
     if (file) {
+        const layout = wideRow2(dock);
         var time_buffer: [24]u8 = undefined;
         const elapsed = formatTime(&time_buffer, audio.timePlayed());
-        ui.label(elapsed, track.x - 12 - ui.textWidth(elapsed, 12), track.y + 12, 12, ui.secondary);
+        ui.label(elapsed, layout.track.x - 10 - ui.textWidth(elapsed, 12), layout.track.y + 12, 12, ui.secondary);
         const total = formatTime(&time_buffer, audio.timeLength());
-        ui.label(total, track.x + track.width + 12, track.y + 12, 12, ui.muted);
-        drawWaveformScrubber(audio, track, false);
+        ui.label(total, layout.track.x + layout.track.width + 10, layout.track.y + 12, 12, ui.muted);
+        drawWaveformScrubber(audio, layout.track, false);
+        repeatButton(audio, layout.repeat, false);
+        loopButton(audio, layout.loop, !modal and audio.timeLength() > AudioSession.LoopRange.min_span_seconds, false);
     } else if (live) {
-        drawInputMeter(ui.rect(16, track.y, dock.width - 32, track.height));
+        drawInputMeter(ui.rect(16, dock.y + 52, dock.width - 32, 38));
     } else {
-        const empty = ui.rect(16, track.y, dock.width - 32, track.height);
+        const empty = ui.rect(16, dock.y + 52, dock.width - 32, 38);
         ui.rounded(empty, 4, ui.background);
-        ui.label("Drop an audio file anywhere to start listening.", empty.x + 12, empty.y + 12, 13, ui.muted);
+        ui.label("Drop audio files anywhere to start listening.", empty.x + 12, empty.y + 12, 13, ui.muted);
     }
 }
 
@@ -152,12 +217,16 @@ fn drawCompact(audio: *AudioSession, dock: rl.Rectangle) void {
     const live = audio.captureActive();
     const file = audio.hasFile() and !live;
     const row = dock.y + 8;
-    playButton(audio, ui.rect(dock.x + 10, row, 28, 28), file);
-    if (ui.button(ui.rect(dock.x + 46, row, 60, 28), "Open", false, !modal)) request = .open_audio;
-    if (ui.button(ui.rect(dock.x + 112, row, 80, 28), if (live) "Stop live" else "Capture", live, builtin.os.tag != .emscripten and !modal)) audio.toggleCapture();
-    if (ui.button(ui.rect(dock.x + 198, row, 70, 28), "Devices", devices_open, builtin.os.tag != .emscripten and !modal)) request = .show_devices;
+    prevButton(audio, ui.rect(dock.x + 8, row + 2, 24, 24));
+    playButton(audio, ui.rect(dock.x + 34, row, 28, 28), file);
+    nextButton(audio, ui.rect(dock.x + 64, row + 2, 24, 24));
+    if (ui.button(ui.rect(dock.x + 94, row, 52, 28), "Open", false, !modal)) request = .open_audio;
+    if (ui.button(ui.rect(dock.x + 152, row, 72, 28), if (live) "Stop live" else "Capture", live, builtin.os.tag != .emscripten and !modal)) audio.toggleCapture();
+    if (ui.button(ui.rect(dock.x + 230, row, 64, 28), "Devices", devices_open, builtin.os.tag != .emscripten and !modal)) request = .show_devices;
+    repeatButton(audio, ui.rect(dock.x + 300, row, 48, 28), true);
+    loopButton(audio, ui.rect(dock.x + 354, row, 42, 28), file and !modal and audio.timeLength() > AudioSession.LoopRange.min_span_seconds, true);
     if (ui.button(ui.rect(dock.x + dock.width - 62, row, 52, 28), "Hide", false, !modal)) config.Interface.show_player = false;
-    _ = drawVolume(dock.x + dock.width - 74, row, 84, !modal);
+    _ = drawVolume(dock.x + dock.width - 74, row, 72, !modal);
     const lower = ui.rect(dock.x + 10, dock.y + 44, dock.width - 20, 28);
     if (audio.notice) |notice| {
         var buffer: [256]u8 = undefined;
@@ -190,6 +259,33 @@ fn drawInputMeter(bounds: rl.Rectangle) void {
     ui.tooltip(bounds, "Captured stereo peak, from -60 to 0 dBFS");
 }
 
+fn drawLoopMarker(bounds: rl.Rectangle, x: f32, tag: [:0]const u8, color: rl.Color, align_right: bool) void {
+    rl.DrawLineEx(.{ .x = x, .y = bounds.y }, .{ .x = x, .y = bounds.y + bounds.height }, 1.5, color);
+    const badge_w: f32 = 13;
+    const badge_h: f32 = 13;
+    const raw_x = if (align_right) x - badge_w - 1 else x + 2;
+    const badge_x = std.math.clamp(raw_x, bounds.x + 1, @max(bounds.x + 1, bounds.x + bounds.width - badge_w - 1));
+    const badge = ui.rect(badge_x, bounds.y + 2, badge_w, badge_h);
+    ui.framed(badge, 2, ui.well, color);
+    ui.centered(tag, badge, 10, color);
+}
+
+fn drawLoopOverlay(loop: AudioSession.LoopRange, duration: f32, bounds: rl.Rectangle) void {
+    const start = loop.a orelse return;
+    if (duration <= 0 or bounds.width <= 0) return;
+    const ax = bounds.x + bounds.width * std.math.clamp(start / duration, 0, 1);
+    if (loop.b) |end| {
+        const bx = bounds.x + bounds.width * std.math.clamp(end / duration, 0, 1);
+        const span = @max(1, bx - ax);
+        ui.fill(ui.rect(ax, bounds.y + 1, span, @max(0, bounds.height - 2)), rl.Fade(ui.accent, 0.16));
+        ui.fill(ui.rect(ax, bounds.y, span, 2), ui.accent);
+        drawLoopMarker(bounds, ax, "A", ui.accent, false);
+        drawLoopMarker(bounds, bx, "B", ui.accent, true);
+    } else {
+        drawLoopMarker(bounds, ax, "A", ui.warning, false);
+    }
+}
+
 /// `timer` overlays elapsed and total time where there is no room beside it.
 fn drawWaveformScrubber(audio: *AudioSession, bounds: rl.Rectangle, timer: bool) void {
     const duration = audio.timeLength();
@@ -213,14 +309,18 @@ fn drawWaveformScrubber(audio: *AudioSession, bounds: rl.Rectangle, timer: bool)
         ui.label(if (@import("../audio/playback.zig").previewPending()) "Building waveform..." else "Waveform unavailable; seeking still works.", bounds.x + 8, bounds.y + bounds.height / 2 - 14, 11, ui.muted);
         ui.hline(bounds.x, bounds.y + bounds.height / 2, bounds.width, ui.divider);
     }
+    drawLoopOverlay(audio.loop, duration, bounds);
     const playhead_x = bounds.x + bounds.width * played;
     rl.DrawLineEx(.{ .x = playhead_x, .y = bounds.y }, .{ .x = playhead_x, .y = bounds.y + bounds.height }, 1.5, ui.text);
 
     if (timer) {
         var elapsed_buffer: [24]u8 = undefined;
         var total_buffer: [24]u8 = undefined;
-        var timer_buffer: [48]u8 = undefined;
-        const value = std.mem.printSentinel(&timer_buffer, "{s} / {s}", .{ formatTime(&elapsed_buffer, audio.timePlayed()), formatTime(&total_buffer, duration) }, 0) catch unreachable;
+        var timer_buffer: [64]u8 = undefined;
+        const value = if (audio.queueLen() > 1)
+            (std.mem.printSentinel(&timer_buffer, "{d}/{d} \u{b7} {s} / {s}", .{ audio.queueIndex() + 1, audio.queueLen(), formatTime(&elapsed_buffer, audio.timePlayed()), formatTime(&total_buffer, duration) }, 0) catch unreachable)
+        else
+            (std.mem.printSentinel(&timer_buffer, "{s} / {s}", .{ formatTime(&elapsed_buffer, audio.timePlayed()), formatTime(&total_buffer, duration) }, 0) catch unreachable);
         const timer_width = ui.textWidth(value, 12) + 16;
         const timer_bounds = ui.rect(bounds.x + bounds.width - timer_width - 3, bounds.y + 3, timer_width, bounds.height - 6);
         ui.framed(timer_bounds, 3, ui.well, ui.divider);
@@ -237,4 +337,26 @@ fn drawWaveformScrubber(audio: *AudioSession, bounds: rl.Rectangle, timer: bool)
         ui.framed(preview_bounds, 4, ui.well, ui.accent);
         ui.centered(preview, preview_bounds, 12, ui.text);
     }
+}
+
+test "wide player row 2 reserves non-overlapping room for seek, repeat, and A/B" {
+    for ([_]f32{ 820, 1024, 1440 }) |width| {
+        const layout = wideRow2(ui.rect(0, 644, width, geometry.dock_height));
+        try std.testing.expect(layout.track.width >= 400);
+        try std.testing.expect(layout.track.x + layout.track.width + 48 <= layout.repeat.x);
+        try std.testing.expect(layout.repeat.x + layout.repeat.width + 6 <= layout.loop.x);
+        try std.testing.expect(layout.loop.x + layout.loop.width <= width - 16);
+    }
+}
+
+test "A/B button labels reflect unset, partial, and active loop states" {
+    var loop: AudioSession.LoopRange = .{};
+    try std.testing.expectEqualStrings("A/B", loopLabel(loop, false));
+    try std.testing.expectEqualStrings("A/B", loopLabel(loop, true));
+    loop.setA(1, 10);
+    try std.testing.expectEqualStrings("Set B", loopLabel(loop, false));
+    try std.testing.expectEqualStrings("A..", loopLabel(loop, true));
+    loop.setB(5, 10);
+    try std.testing.expectEqualStrings("A-B", loopLabel(loop, false));
+    try std.testing.expectEqualStrings("A-B", loopLabel(loop, true));
 }
