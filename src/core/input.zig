@@ -39,20 +39,31 @@ fn smoothingHold(held: *bool, pressed: bool, released: bool, editing: bool) void
     if (pressed and !editing) held.* = true else if (released) held.* = false;
 }
 
+fn routeDropPath(path: []const u8, audio_out: [][]const u8, audio_count: *usize) bool {
+    if (std.ascii.endsWithIgnoreCase(path, ".lua")) return true;
+    if (audio_count.* < audio_out.len) {
+        audio_out[audio_count.*] = path;
+        audio_count.* += 1;
+    }
+    return false;
+}
+
 pub fn processDrops(audio: *AudioSession, script: *ScriptScene, accept: bool) void {
     if (!rl.IsFileDropped()) return;
     const files = rl.LoadDroppedFiles();
     defer rl.UnloadDroppedFiles(files);
     if (!accept) return;
-    var last_audio_path: ?[]const u8 = null;
+    // Retain one extra slot so Session can report when a drop exceeds queue capacity.
+    var audio_paths: [AudioSession.max_queue_tracks + 1][]const u8 = undefined;
+    var audio_count: usize = 0;
     for (0..files.count) |i| {
         const path = std.mem.span(files.paths[i]);
-        if (std.ascii.endsWithIgnoreCase(path, ".lua")) {
+        if (routeDropPath(path, &audio_paths, &audio_count)) {
             script.loadFile(path);
             event.onTabChange(.scene);
-        } else last_audio_path = path;
+        }
     }
-    if (last_audio_path) |path| audio.playFile(path);
+    if (audio_count > 0) audio.playFiles(audio_paths[0..audio_count]);
 }
 
 pub fn process(state: *State, audio: *AudioSession, script: *ScriptScene) void {
@@ -95,6 +106,12 @@ pub fn process(state: *State, audio: *AudioSession, script: *ScriptScene) void {
         }
         const shift = rl.rl.IsKeyDown(rl.rl.KEY_LEFT_SHIFT) or rl.rl.IsKeyDown(rl.rl.KEY_RIGHT_SHIFT);
         if (rl.isKeyPressed(.P) or (rl.isKeyPressed(.SPACE) and !shift and !ui.keyboardActive())) audio.togglePlayback();
+        if (rl.isKeyPressed(.LEFT_BRACKET)) audio.previousTrack();
+        if (rl.isKeyPressed(.RIGHT_BRACKET)) audio.nextTrack();
+        if (rl.isKeyPressed(.R)) audio.cycleRepeat();
+        if (rl.isKeyPressed(.L)) {
+            if (shift) audio.clearLoop() else audio.stepLoop();
+        }
         if (!ui.keyboardActive()) {
             if (rl.isKeyDown(.LEFT)) state.rotation_offset -= 100 * rl.GetFrameTime();
             if (rl.isKeyDown(.RIGHT)) state.rotation_offset += 100 * rl.GetFrameTime();
@@ -152,4 +169,18 @@ test "wheel zoom never reaches or passes the camera target" {
     const fresh: State = .{};
     try std.testing.expect(fresh.camera.position.z > fresh.camera.target.z + min_camera_distance);
     try std.testing.expect(fresh.camera.position.z < fresh.camera.target.z + max_camera_distance);
+}
+
+test "dropped audio routing preserves order, separates Lua scripts, and respects capacity" {
+    var out: [3][]const u8 = undefined;
+    var count: usize = 0;
+    var lua_count: usize = 0;
+    for ([_][]const u8{ "one.wav", "scene.LUA", "two.mp3", "three.ogg", "four.wav" }) |path| {
+        if (routeDropPath(path, &out, &count)) lua_count += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1), lua_count);
+    try std.testing.expectEqual(@as(usize, 3), count);
+    try std.testing.expectEqualStrings("one.wav", out[0]);
+    try std.testing.expectEqualStrings("two.mp3", out[1]);
+    try std.testing.expectEqualStrings("three.ogg", out[2]);
 }

@@ -9,6 +9,8 @@ const allocator = @import("../core/memory.zig").allocator;
 
 var music = rl.Music{};
 var worker_started = false;
+var stream_stopped = false;
+var track_finished = std.atomic.Value(bool).init(false);
 extern fn zigscene_refill_start(callback: *const fn () callconv(.c) void) bool;
 extern fn zigscene_refill_lock() void;
 extern fn zigscene_refill_unlock() void;
@@ -21,7 +23,13 @@ fn unlock() void {
     if (native and worker_started) zigscene_refill_unlock();
 }
 fn refill() callconv(.c) void {
-    if (rl.IsMusicStreamPlaying(music)) rl.UpdateMusicStream(music);
+    if (rl.IsMusicStreamPlaying(music)) {
+        rl.UpdateMusicStream(music);
+        if (!rl.IsMusicStreamPlaying(music)) {
+            stream_stopped = true;
+            track_finished.store(true, .release);
+        }
+    }
 }
 fn stopWorker() void {
     if (native and worker_started) zigscene_refill_stop();
@@ -31,27 +39,49 @@ fn stopWorker() void {
 pub fn hasFile() bool {
     return rl.IsMusicValid(music);
 }
+pub fn setLooping(enabled: bool) void {
+    lock();
+    defer unlock();
+    if (hasFile()) music.looping = enabled;
+}
+pub fn takeTrackFinished() bool {
+    return track_finished.swap(false, .acq_rel);
+}
 pub fn play() void {
     lock();
     defer unlock();
+    stream_stopped = false;
+    track_finished.store(false, .release);
     rl.PlayMusicStream(music);
     rl.UpdateMusicStream(music);
 }
 pub fn pause() void {
     lock();
     defer unlock();
+    track_finished.store(false, .release);
     rl.PauseMusicStream(music);
 }
 pub fn resumePlayback() void {
     lock();
     defer unlock();
-    rl.ResumeMusicStream(music);
+    if (!hasFile()) return;
+    track_finished.store(false, .release);
+    // A non-looping stream that reached EOF was stopped by raylib, so
+    // `ResumeMusicStream` alone would leave it stopped.
+    if (stream_stopped) {
+        stream_stopped = false;
+        rl.PlayMusicStream(music);
+    } else {
+        rl.ResumeMusicStream(music);
+    }
     rl.UpdateMusicStream(music);
 }
 pub fn seek(seconds: f32) void {
     lock();
     defer unlock();
     if (!hasFile() or !std.math.isFinite(seconds)) return;
+    stream_stopped = false;
+    track_finished.store(false, .release);
     const was_playing = rl.IsMusicStreamPlaying(music);
     // Ignore callbacks from the old position while the decoder is repositioned.
     processor.selectSource(.none);
@@ -89,6 +119,8 @@ pub fn loadFile(path: []const u8) bool {
     stopWorker();
     if (rl.IsMusicValid(music)) rl.UnloadMusicStream(music);
     music = candidate;
+    stream_stopped = true;
+    track_finished.store(false, .release);
     abandonPreview();
     waveform.clear();
     const cfilename = rl.GetFileName(path_z.ptr);
@@ -303,6 +335,8 @@ pub fn shutdown() void {
     }
     if (rl.IsMusicValid(music)) rl.UnloadMusicStream(music);
     music = .{};
+    stream_stopped = false;
+    track_finished.store(false, .release);
     stopPreview();
     waveform.clear();
 }

@@ -1,11 +1,17 @@
-//! Owns transitions between file playback and live capture.
+//! Owns transitions between file playback, the track queue, A/B looping, and live capture.
 const Session = @This();
 const std = @import("std");
 const capture = @import("capture.zig");
 const config = @import("../core/config.zig");
 const playback = @import("playback.zig");
 const processor = @import("processor.zig");
+const Queue = @import("Queue.zig");
 const rl = @import("../raylib.zig");
+
+pub const Repeat = Queue.Repeat;
+pub const LoopRange = Queue.LoopRange;
+pub const max_queue_tracks = Queue.TrackQueue.max_tracks;
+const queue_allocator = std.heap.c_allocator;
 
 resume_file_after_capture: bool = false,
 resume_file_after_seek: bool = false,
@@ -15,6 +21,8 @@ notice: ?[:0]const u8 = null,
 capture_devices: capture.Devices = .{},
 selected_capture_mode: capture.Mode = .system,
 capture_devices_loaded: bool = false,
+queue: Queue.TrackQueue = .{},
+loop: LoopRange = .{},
 
 pub fn refreshCaptureDevices(self: *Session) void {
     self.capture_devices = capture.enumerate(self.selected_capture_mode);
@@ -37,18 +45,130 @@ pub fn selectedCaptureDevice(self: *const Session) i32 {
     return capture.selectedIndex(self.selected_capture_mode);
 }
 
-pub fn playFile(self: *Session, path: []const u8) void {
-    if (!playback.loadFile(path)) {
-        self.notice = "Could not open audio. Current source kept.";
-        return;
-    }
-    self.notice = null;
+fn syncLooping(self: *const Session) void {
+    playback.setLooping(self.queue.shouldLoopStream(self.loop.active()));
+}
+
+fn activateLoadedFile(self: *Session) void {
     capture.stop();
     self.resume_file_after_capture = false;
     self.resume_file_after_seek = false;
     self.seeking = false;
+    self.loop.clear();
+    self.syncLooping();
     processor.selectSource(.file);
     playback.play();
+}
+
+pub fn playFile(self: *Session, path: []const u8) void {
+    self.playFiles(&.{path});
+}
+
+/// Loads the first playable path and queues the remaining dropped paths.
+/// Preserves the active source and queue when none of the paths can be opened.
+pub fn playFiles(self: *Session, paths: []const []const u8) void {
+    if (paths.len == 0) return;
+    var first_ok: ?usize = null;
+    for (paths, 0..) |path, i| {
+        if (playback.loadFile(path)) {
+            first_ok = i;
+            break;
+        }
+    }
+    const start = first_ok orelse {
+        self.notice = "Could not open audio. Current source kept.";
+        return;
+    };
+    const end = @min(paths.len, start + max_queue_tracks);
+    self.queue.replace(queue_allocator, paths[start..end]) catch {
+        self.queue.clear(queue_allocator);
+    };
+    self.notice = if (start > 0)
+        "Skipped unreadable file(s)."
+    else if (paths.len > end)
+        "Queued first 64 tracks."
+    else
+        null;
+    self.activateLoadedFile();
+}
+
+fn advance(self: *Session, forward: bool, automatic: bool) bool {
+    if (capture.active or !self.hasFile()) return false;
+    if (automatic and self.loop.active()) {
+        playback.seek(self.loop.a.?);
+        playback.resumePlayback();
+        return true;
+    }
+    var skipped_any = false;
+    while (true) {
+        const target = if (forward) self.queue.nextIndex(automatic) else self.queue.prevIndex();
+        const index = target orelse {
+            if (skipped_any) self.notice = "Could not open queued track. Current track kept.";
+            self.syncLooping();
+            return false;
+        };
+        if (automatic and index == self.queue.current) {
+            if (skipped_any) self.notice = "Skipped unreadable queued track.";
+            self.syncLooping();
+            playback.play();
+            return true;
+        }
+        const path = self.queue.pathAt(index) orelse return false;
+        if (playback.loadFile(path)) {
+            self.queue.current = index;
+            self.notice = if (skipped_any) "Skipped unreadable queued track." else null;
+            self.activateLoadedFile();
+            return true;
+        }
+        // Failed candidate leaves the active stream untouched; drop it from the queue.
+        self.queue.removeAt(queue_allocator, index);
+        skipped_any = true;
+    }
+}
+
+pub fn nextTrack(self: *Session) void {
+    _ = self.advance(true, false);
+}
+
+pub fn previousTrack(self: *Session) void {
+    _ = self.advance(false, false);
+}
+
+pub fn cycleRepeat(self: *Session) void {
+    self.queue.repeat = self.queue.repeat.next();
+    self.syncLooping();
+}
+
+pub fn repeatMode(self: *const Session) Repeat {
+    return self.queue.repeat;
+}
+
+pub fn queueLen(self: *const Session) usize {
+    return self.queue.len;
+}
+
+pub fn queueIndex(self: *const Session) usize {
+    return self.queue.current;
+}
+
+pub fn canNextTrack(self: *const Session) bool {
+    return !capture.active and self.hasFile() and self.queue.canNext();
+}
+
+pub fn canPreviousTrack(self: *const Session) bool {
+    return !capture.active and self.hasFile() and self.queue.canPrev();
+}
+
+pub fn stepLoop(self: *Session) void {
+    if (capture.active or !self.hasFile()) return;
+    self.loop.step(self.timePlayed(), self.timeLength());
+    self.syncLooping();
+}
+
+pub fn clearLoop(self: *Session) void {
+    if (self.loop.a == null and self.loop.b == null) return;
+    self.loop.clear();
+    self.syncLooping();
 }
 
 pub fn startCapture(self: *Session, mode: capture.Mode, device_index: i32) !void {
@@ -138,6 +258,13 @@ pub fn update(self: *Session) void {
     self.applyVolume();
     playback.pollPreview();
     if (self.isFilePlaying()) playback.UpdateMusicStream();
+    if (!capture.active and !self.seeking and self.hasFile()) {
+        if (playback.takeTrackFinished()) {
+            _ = self.advance(true, true);
+        } else if (self.isFilePlaying()) {
+            if (self.loop.wrapTarget(self.timePlayed())) |start| playback.seek(start);
+        }
+    }
 }
 
 /// Clamps the GUI value before it reaches raylib's global audio mixer.
@@ -157,6 +284,7 @@ pub fn shutdown(self: *Session) void {
     capture.stop();
     playback.shutdown();
     processor.selectSource(.none);
+    self.queue.deinit(queue_allocator);
     self.* = .{};
 }
 
@@ -200,4 +328,96 @@ test "master volume stays within the mixer range" {
     try std.testing.expectEqual(@as(f32, 0), normalizeVolume(-0.1));
     try std.testing.expectEqual(@as(f32, 0.4), normalizeVolume(0.4));
     try std.testing.expectEqual(@as(f32, 1), normalizeVolume(1.1));
+}
+
+fn writeSilentWav(dir: std.Io.Dir, name: []const u8, frames: u32) !void {
+    const data_bytes: usize = @as(usize, frames) * 2;
+    const wav = try std.testing.allocator.alloc(u8, 44 + data_bytes);
+    defer std.testing.allocator.free(wav);
+    @memset(wav, 0);
+    @memcpy(wav[0..4], "RIFF");
+    std.mem.writeInt(u32, wav[4..8], @intCast(wav.len - 8), .little);
+    @memcpy(wav[8..16], "WAVEfmt ");
+    std.mem.writeInt(u32, wav[16..20], 16, .little);
+    std.mem.writeInt(u16, wav[20..22], 1, .little);
+    std.mem.writeInt(u16, wav[22..24], 1, .little);
+    std.mem.writeInt(u32, wav[24..28], 8000, .little);
+    std.mem.writeInt(u32, wav[28..32], 16000, .little);
+    std.mem.writeInt(u16, wav[32..34], 2, .little);
+    std.mem.writeInt(u16, wav[34..36], 16, .little);
+    @memcpy(wav[36..40], "data");
+    std.mem.writeInt(u32, wav[40..44], @intCast(data_bytes), .little);
+    try dir.writeFile(std.testing.io, .{ .sub_path = name, .data = wav });
+}
+
+test "session queues dropped files, skips invalid entries, and preserves active track on failure" {
+    if (@import("builtin").os.tag == .emscripten) return;
+    rl.rl.SetTraceLogLevel(rl.rl.LOG_NONE);
+    defer rl.rl.SetTraceLogLevel(rl.rl.LOG_INFO);
+    rl.InitAudioDevice();
+    defer rl.CloseAudioDevice();
+    if (!rl.rl.IsAudioDeviceReady()) return error.SkipZigTest;
+    rl.SetMasterVolume(0);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeSilentWav(tmp.dir, "one.wav", 16000);
+    try writeSilentWav(tmp.dir, "two.wav", 16000);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "broken.wav", .data = "not a wav" });
+
+    const one = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/one.wav", .{tmp.sub_path});
+    defer std.testing.allocator.free(one);
+    const two = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/two.wav", .{tmp.sub_path});
+    defer std.testing.allocator.free(two);
+    const broken = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/broken.wav", .{tmp.sub_path});
+    defer std.testing.allocator.free(broken);
+
+    var session: Session = .{};
+    defer session.shutdown();
+
+    // Dropping a broken file before valid tracks skips it and queues the rest.
+    session.playFiles(&.{ broken, one, broken, two });
+    try std.testing.expect(session.hasFile());
+    try std.testing.expectEqualStrings("one.wav", session.filename());
+    try std.testing.expectEqual(@as(usize, 3), session.queueLen());
+    try std.testing.expectEqual(@as(usize, 0), session.queueIndex());
+    try std.testing.expect(session.notice != null);
+
+    // Next skips the broken queued track, removes it, and loads two.wav.
+    session.nextTrack();
+    try std.testing.expectEqualStrings("two.wav", session.filename());
+    try std.testing.expectEqual(@as(usize, 2), session.queueLen());
+    try std.testing.expectEqual(@as(usize, 1), session.queueIndex());
+
+    // Dropping only invalid files preserves the active track and queue.
+    session.playFiles(&.{broken});
+    try std.testing.expectEqualStrings("two.wav", session.filename());
+    try std.testing.expectEqual(@as(usize, 2), session.queueLen());
+    try std.testing.expect(session.notice != null);
+
+    // Repeat mode cycles and A/B loop clears when switching tracks.
+    session.loop.setA(0.2, 2.0);
+    session.loop.setB(1.0, 2.0);
+    try std.testing.expect(session.loop.active());
+    session.previousTrack();
+    try std.testing.expectEqualStrings("one.wav", session.filename());
+    try std.testing.expect(!session.loop.active());
+
+    try std.testing.expectEqual(Repeat.all, session.repeatMode());
+    session.cycleRepeat();
+    try std.testing.expectEqual(Repeat.one, session.repeatMode());
+    session.cycleRepeat();
+    try std.testing.expectEqual(Repeat.off, session.repeatMode());
+    try std.testing.expect(!session.canPreviousTrack());
+    try std.testing.expect(session.canNextTrack());
+
+    // Stepping and clearing A/B loop on an active file works cleanly.
+    session.stepLoop();
+    try std.testing.expect(session.loop.a != null);
+    try std.testing.expect(!session.loop.active());
+    session.stepLoop();
+    try std.testing.expect(session.loop.active());
+    session.clearLoop();
+    try std.testing.expectEqual(@as(?f32, null), session.loop.a);
+    try std.testing.expectEqual(@as(?f32, null), session.loop.b);
 }
