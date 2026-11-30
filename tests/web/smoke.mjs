@@ -118,30 +118,35 @@ try {
     await advance();
     // Save, replace and duplicate a preset: the old whole-library rollback
     // exhausted the web stack here even though compilation succeeded.
-    await click(238, 20); // Looks.
+    await click(270, 20); // Looks.
+    await page.keyboard.down("PageDown");
+    await advance();
+    await page.keyboard.up("PageDown");
+    await advance();
     await canvas.screenshot({ path: new URL(`presets-before-${rejectShader}.png`, artifacts).pathname });
-    await click(58, 425); // Save as.
-    await click(160, 425); // Replace.
-    await click(262, 425); // Duplicate.
+    await click(58, 458); // Save as.
+    await click(160, 458); // Replace.
+    await click(262, 458); // Duplicate.
     await canvas.screenshot({ path: new URL(`presets-after-${rejectShader}.png`, artifacts).pathname });
-    await click(120, 526); // Load the saved look.
+    await click(120, 606); // Load the saved look.
     assert.equal(await page.evaluate(() => window.marblingDraws), 0, 'marbling starts hidden');
     await click(165, 20); // Layers.
-    await click(160, 96); // Open the layer list.
-    await click(160, 290); // Marbling.
-    await click(58, 130); // Hidden / Visible.
+    await click(25, 279); // Marbling visibility in the layer stack.
     assert.equal(await page.evaluate(() => window.marblingDraws > 0), !rejectShader, 'enabled marbling draws when its shader is available');
-    await click(160, 130); // Solo.
+    await click(286, 279); // Solo Marbling.
     await page.mouse.move(850, 385);
     await advance();
     await canvas.screenshot({ path: new URL(`marbling-${rejectShader}.png`, artifacts).pathname });
-    await click(974, 20); // Settings.
+    await click(460, 20); // Settings.
     await click(160, 199); // Change the FPS limit before resetting it.
     await click(165, 98); // Reset all settings.
     await canvas.screenshot({ path: new URL(`reset-${rejectShader}.png`, artifacts).pathname });
     const marblingAfterReset = await page.evaluate(() => window.marblingDraws);
     await advance();
     assert.equal(await page.evaluate(() => window.marblingDraws), marblingAfterReset, 'reset hides marbling');
+    await click(554, 20); // Network.
+    await canvas.screenshot({ path: new URL(`network-${rejectShader}.png`, artifacts).pathname });
+    await click(554, 20);
     // A real dropped PCM file also drives the analysis stack on the main loop.
     const chooser = page.waitForEvent('filechooser', { timeout: 15000 });
     await canvas.click({ position: { x: 665, y: 670 }, delay: 100 });

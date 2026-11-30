@@ -1,18 +1,26 @@
 # zigscene
 
 An audio visualizer built with Zig and raylib. Play an audio file or capture live
-audio, customize the built-in layers, or write a Lua scene.
+audio, patch the music into visual effects, or write a Lua scene.
 
 **Zig 0.17.1** · [Releases](https://github.com/ngynkvn/zigscene/releases) ·
 [Documentation](docs/README.md)
+
+![Neon Club Stack playing a track, with a green halo around a blue wireframe sphere](docs/assets/neon-club.jpg)
+
+Choose **Looks → Modular TOP patches → Neon Club Stack** for this starter. **Kaleido Ink** uses the bass signal to shift the color of a mirrored ink pattern. Press **N** to see the patch while the track plays.
+
+| Kaleido Ink during playback | The same patch in Network view |
+| --- | --- |
+| ![Mirrored marbling converging into a star](docs/assets/kaleido-ink.jpg) | ![Audio and LFO signals wired into live Kaleidoscope and Color Grade stages](docs/assets/kaleido-network.jpg) |
 
 ## Getting started
 
 1. [Download a release](#download-a-release) or [build from source](#build-from-source).
 2. Choose **Open audio** or **Capture system audio**. You can also
    drop an MP3, WAV, or OGG onto the window.
-3. Choose **Calm**, **Pulse**, or **Sculpture** in **Looks / 7**, then tune a layer
-   in **Layers / 8**. **Scene / 5** has programmable Lua examples.
+3. Choose **Calm**, **Pulse**, or **Bubble Sculpture** in **Looks / 2**, then tune a layer
+   in **Layers / 1**. **Looks / 2** has programmable Lua examples.
 4. Choose **Save as** to keep a look. **Undo / Redo** includes switching looks.
 
 The editor adapts to small windows, keeps the scene clear of the controls, and
@@ -83,7 +91,7 @@ saved. Capture-device selection and script parameter sliders last for the sessio
 
 ## Programmable scenes
 
-Open **Scene / 5** and choose **Palette** (built-in layers), **Orbit** (2D), or
+Open **Looks / 2** and choose **Palette** (built-in layers), **Orbit** (2D), or
 **Sculpture** (3D). Each example has an **Audio response** slider and editable
 [source](src/scripting/examples).
 

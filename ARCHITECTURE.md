@@ -420,3 +420,9 @@ or browser smoke test.
    [drawing API](docs/scripting.md#drawing-api) entry.
 
 Keep Lua errors inside C and graphics lifetime/state management inside Zig.
+
+### Modular render graph
+
+The render thread updates the signal bus in `src/modular/Signals.zig` after audio analysis. The host modulation matrix applies temporary values during scene rendering and restores base values before drawing controls or saving state. The active graph in `src/graph/Graph.zig` owns stable node IDs, typed wires, parameter routes, positions and the display selection. Cycle checks cover both wires and parameter dependencies.
+
+`src/graph/Eval.zig` evaluates signals and renders visual operators in dependency order. The Scene Layers operator consumes the existing layer and Lua draw paths. `TexturePool.zig` owns node render targets and feedback history. The network editor reads completed textures and signal history after rendering. Undo and presets capture the graph model separately from transient GPU resources.

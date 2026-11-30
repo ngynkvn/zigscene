@@ -201,3 +201,5 @@ also describes [frame flow](../ARCHITECTURE.md#frame-flow),
 
 Use the [Lua guide](scripting.md) when a change only needs a new scene rather than
 an application change.
+
+For network changes, exercise both edit and playback paths with the UI smoke executable. Check that moving or rewiring nodes leaves transport usable, that Display previews the chosen texture, and that the graph is hidden during presentation. Operator definitions and port validation live in `src/graph/Graph.zig`, render dispatch lives in `Eval.zig`, and network gestures live in `src/gui/NodeCanvas.zig`.

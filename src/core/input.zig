@@ -99,11 +99,13 @@ pub fn process(state: *State, audio: *AudioSession, script: *ScriptScene) void {
             gui.togglePanel();
         }
 
-        if (rl.isKeyPressed(.F)) {
+        if (rl.isKeyPressed(.N)) gui.Network.toggle();
+        if (rl.isKeyPressed(.P) and gui.Network.open) gui.Network.toggleInspector();
+        if (rl.isKeyPressed(.F) and !gui.Network.open) {
             rl.ToggleBorderlessWindowed();
         }
         const shift = rl.rl.IsKeyDown(rl.rl.KEY_LEFT_SHIFT) or rl.rl.IsKeyDown(rl.rl.KEY_RIGHT_SHIFT);
-        if (rl.isKeyPressed(.P) or (rl.isKeyPressed(.SPACE) and !shift and !ui.keyboardActive())) audio.togglePlayback();
+        if ((rl.isKeyPressed(.P) and !gui.Network.open) or (rl.isKeyPressed(.SPACE) and !shift and !ui.keyboardActive())) audio.togglePlayback();
         if (rl.isKeyPressed(.LEFT_BRACKET)) audio.previousTrack();
         if (rl.isKeyPressed(.RIGHT_BRACKET)) audio.nextTrack();
         if (rl.isKeyPressed(.R)) audio.cycleRepeat();

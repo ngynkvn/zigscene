@@ -20,18 +20,23 @@ fn key(app: *App, code: c_int) void {
 fn click(app: *App, x: f32, y: f32) void {
     rl.PlayAutomationEvent(.{ .type = 7, .params = .{ @intFromFloat(x), @intFromFloat(y), 0, 0 } });
     rl.PlayAutomationEvent(.{ .type = 5, .params = .{ 0, 0, 0, 0 } });
+    rl.PlayAutomationEvent(.{ .type = 7, .params = .{ @intFromFloat(x), @intFromFloat(y), 0, 0 } });
     app.frame();
     rl.PlayAutomationEvent(.{ .type = 6, .params = .{ 0, 0, 0, 0 } });
+    rl.PlayAutomationEvent(.{ .type = 7, .params = .{ @intFromFloat(x), @intFromFloat(y), 0, 0 } });
     app.frame();
     rl.PlayAutomationEvent(.{ .type = 5, .params = .{ 0, 0, 0, 0 } });
+    rl.PlayAutomationEvent(.{ .type = 7, .params = .{ @intFromFloat(x), @intFromFloat(y), 0, 0 } });
     app.frame();
 }
 
 fn drag(app: *App, from: rl.Vector2, to: rl.Vector2) void {
     rl.PlayAutomationEvent(.{ .type = 7, .params = .{ @intFromFloat(from.x), @intFromFloat(from.y), 0, 0 } });
     rl.PlayAutomationEvent(.{ .type = 5, .params = .{ 0, 0, 0, 0 } });
+    rl.PlayAutomationEvent(.{ .type = 7, .params = .{ @intFromFloat(from.x), @intFromFloat(from.y), 0, 0 } });
     app.frame();
     rl.PlayAutomationEvent(.{ .type = 6, .params = .{ 0, 0, 0, 0 } });
+    rl.PlayAutomationEvent(.{ .type = 7, .params = .{ @intFromFloat(from.x), @intFromFloat(from.y), 0, 0 } });
     app.frame();
     for (1..9) |step| {
         const t = @as(f32, @floatFromInt(step)) / 8;
@@ -228,6 +233,29 @@ pub fn main() !void {
     click(&app, 970, 63); // Fit scene.
     app.frame();
     if (app.input.halo_tilt.w != 1) return error.HaloTiltFailed;
+    gui.onTabChange(.none);
+    const graph = &@import("graph/Graph.zig").active;
+    const old_graph = graph.*;
+    graph.* = @import("graph/Graph.zig").Graph.starterPatch(.kaleido_ink);
+    app.audio.playFile(".tmp/ui-review/test-sweep.wav");
+    for (0..45) |_| app.frame();
+    try screenshot(".tmp/ui-review/kaleido-ink.png");
+    key(&app, rl.KEY_N);
+    if (!gui.Network.open) return error.NetworkDidNotOpen;
+    for (0..8) |_| app.frame();
+    try screenshot(".tmp/ui-review/network.png");
+    click(&app, 30, 57);
+    if (!gui.Network.palette) return error.OperatorPaletteDidNotOpen;
+    const before = graph.node_count;
+    key(&app, rl.KEY_ENTER);
+    if (graph.node_count != before + 1) return error.OperatorNotAdded;
+    State.history.undo(&app.script);
+    if (graph.node_count != before) return error.OperatorUndoFailed;
+    key(&app, rl.KEY_N);
+    graph.* = @import("graph/Graph.zig").Graph.starterPatch(.neon_club);
+    for (0..45) |_| app.frame();
+    try screenshot(".tmp/ui-review/neon-club.png");
+    graph.* = old_graph;
     try checkPerformance(&app);
     try reviewCaptureMeter(&app);
     std.debug.print("Editor, playback, cue assignment and switching, fullscreen and blackout checks passed.\n", .{});

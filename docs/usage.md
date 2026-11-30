@@ -122,7 +122,7 @@ Command-line selections also appear in the **Devices** panel.
 1. In **Devices**, choose the input receiving your mix, start capture, and confirm
    that the meter responds. Choose **Input** for a mixer feed through an audio
    interface or **System audio** for a loopback feed from your DJ software.
-2. In **Looks / 7**, save the looks you want during the set. Select a saved look
+2. In **Looks / 2**, save the looks you want during the set. Select a saved look
    and click a cue slot (**F1–F4**) above the saved looks. Right-click a slot to
    clear it. The assignments save with your native preset library. Press each
    function key in the editor to rehearse it.
@@ -144,18 +144,16 @@ the set.
 
 | Tab / key | Controls |
 | --- | --- |
-| **Hide / 1** | Hide the side panel |
-| **Shape / 2** | Layer geometry and shader effects |
-| **Color / 3** | Expandable hue, saturation, brightness, and saved swatches |
-| **Motion / 4** | Volume, waveform smoothing/strength, energy gain, compression, rise/fall times, and beat decay |
-| **Scene / 5** | Layer visibility, Lua examples, and script parameters |
-| **Settings / 6** | FPS limit, opacity, volume, UI size, FPS display, and always-on-top |
-| **Looks / 7** | Choose a starter look; save, load, and duplicate named looks |
-| **Layers / 8** | Search controls, solo a layer, and reset groups |
+| **Layers / 1** | Select, show or solo a layer and edit its geometry, colors and audio response |
+| **Looks / 2** | Choose a starter patch, load Lua examples, save looks and assign cues |
+| **Audio / 3** | Select audio inputs and capture devices |
+| **Settings / 4** | Adjust FPS, window opacity, interface size and always-on-top |
+| **H** | Toggle the side panel |
+| **N** | Open the node network over the live scene |
 
 Hover over a layer's settings to highlight it in the scene. The highlight stays
 active while dragging a slider; hidden layers stay hidden. **Show all / Hide
-all** in Scene controls the built-in layers. See [Lua scenes](scripting.md) to
+all** in Layers controls the built-in layers. See [Lua scenes](scripting.md) to
 try a custom visualizer.
 
 Beats and sharp increases in audio level react on the first analyzed frame.
@@ -165,8 +163,7 @@ decay. Waveform smoothing preserves the leading edge of hits. Holding
 
 ### Marbling
 
-Open **Layers / 8**, select **Marbling**, and click **Hidden** to turn it on
-(its sliders also appear under **Shape / 2**). The ink pattern flows behind the
+Open **Layers / 1**, select **Marbling**, and click **Hidden** to turn it on. The ink pattern flows behind the
 other layers. Click **Solo** for a full-field view.
 **Contour strength** sets how pronounced the bands are. **Dot coverage** at zero
 shows the smooth marbling, and higher values bring in warped rows of dots.
@@ -177,7 +174,7 @@ settings are included when you save a preset.
 
 ### Explore and save a look
 
-Open **Looks / 7** and try **Calm**, **Pulse**, or **Sculpture**. Each row shows a
+Open **Looks / 2** and try **Calm**, **Pulse**, or **Bubble Sculpture**. Each row shows a
 small palette-and-layer preview; Lua looks use a generic scene symbol.
 
 Enter a name and choose **Save as** to create a saved look. Existing names are
@@ -201,14 +198,9 @@ beside a changed value or right-click the control to reset it; section
 **Reset** buttons restore a group. Lua-owned host controls display **Lua** and
 remain locked; adjust the scene's exposed parameters instead.
 
-**Layers / 8** opens first and collects each layer's controls into collapsible
-Shape, Color, and Global response groups. Use the arrows or click the layer name
-to choose a layer. Search by label or setting path. **Solo** temporarily shows
-only the selected enabled built-in layer, without changing saved visibility.
-In **Scene**, the eye icon shows or hides a layer; click the layer's name to
-open its inspector. Solo clears when the scene changes.
+**Layers / 1** opens first. Click a layer name for its properties, or its eye icon to toggle visibility. **Solo** previews one layer and preserves saved visibility. Select **Post FX**, **Audio & Motion**, or **Signals** to edit shared controls.
 
-In **Color**, expand a color to edit all three HSV components. Click a swatch to
+In the inspector, expand a color to edit all three HSV components. Click a swatch to
 apply it; right-click a swatch to save the current color. The eight shared swatches
 save alongside presets on native builds. Spectrum tips and body have separate colors.
 
@@ -249,7 +241,7 @@ for what those timings measure.
 
 | Key or gesture | Action |
 | --- | --- |
-| **1–8** | Select a tab, as listed [above](#customize-the-scene) |
+| **1–4** | Select a tab, as listed [above](#customize-the-scene) |
 | **Ctrl/Cmd+Z** | Undo a visual edit |
 | **Ctrl/Cmd+Shift+Z** or **Ctrl/Cmd+Y** | Redo a visual edit |
 | Right-click a control | Restore its default value |
@@ -303,7 +295,7 @@ paths. Booleans are saved as `0` or `1`. Unknown or malformed entries are ignore
 valid numbers are clamped to supported ranges. On Linux, an empty or relative
 `XDG_CONFIG_HOME` falls back to `~/.config`.
 
-Use **Reset all settings** at the top of **Settings / 6** to restore the original
+Use **Reset all settings** at the top of **Settings / 4** to restore the original
 visual, audio, window, and layout defaults. It unloads the active Lua scene, resets
 the camera, and clears solo mode and edit history. Native builds save the reset
 immediately. Saved presets and swatches stay in your library, and the current
@@ -331,7 +323,7 @@ an available device before restarting capture.
 
 ### A Lua scene fails
 
-Open **Scene / 5** to read the error. Compile/setup failures keep the previous
+Open **Looks / 2** to read the error. Compile/setup failures keep the previous
 scene running; runtime failures return to the built-in scene and restore the
 script's settings. Fix the file and save or press **F5** to retry. See
 [Reloading and errors](scripting.md#reloading-and-errors).
@@ -352,3 +344,11 @@ Close the app normally so it can save, then check the platform's
 [settings path](#saved-settings) and that its directory is writable. Browser
 settings and capture-device selections are session-only. A Lua scene may also
 apply its own overrides when loaded.
+
+### Patch a visual to the music
+
+Press **N** to open Network above the live output. The player and cue strip stay available. Middle-drag to pan, scroll to zoom around the pointer, and press **F** over the graph to fit it. **Split** reserves part of the canvas for the output. Press **N** again to return to the scene.
+
+Use **+ Add** or press **Tab** over the graph and type part of an operator name. Select a card to open its parameter inspector. Drag a right-hand output socket to a left-hand input socket. Signal Math accepts signals, while effects and Output accept textures. Right-click an input to disconnect it.
+
+For a bass-driven effect, add **Audio Signal** and **Glow**, connect a visual to Glow and Glow to Output, then select Glow. Drag the Audio Signal output onto its Intensity slider. Right-click the slider to clear its routes. Linked starter nodes use the Layers panel for their host settings. Use **Display** to preview a texture and **Bypass** to compare an effect with its input. **P** toggles the graph inspector. Delete or Backspace removes the selected operator while the pointer is over the graph. Saved looks and undo include patch edits.

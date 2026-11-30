@@ -1,6 +1,7 @@
 //! Workspace chrome: header tabs, docked inspector panel, audio/settings views,
 //! status bar with quick cues, and welcome/path dialogs.
 const std = @import("std");
+pub const Network = @import("gui/NodeCanvas.zig");
 const builtin = @import("builtin");
 const AudioSession = @import("audio/Session.zig");
 const config = @import("core/config.zig");
@@ -46,6 +47,8 @@ pub const Workspace = struct {
 pub var workspace: Workspace = .{};
 
 pub fn deinit() void {
+    Network.open = false;
+    Network.cancel();
     Player.deinit();
 }
 
@@ -115,11 +118,12 @@ pub fn openLuaInspector() void {
 }
 
 pub fn editingValue() bool {
-    return fields.editing != null or StudioPanel.editingText() or workspace.path_entry;
+    return Network.palette or fields.editing != null or StudioPanel.editingText() or workspace.path_entry;
 }
 
 /// End transient UI gestures before hiding the editor.
 pub fn cancelInteraction(audio: *AudioSession, script: *ScriptScene) void {
+    Network.cancel();
     audio.endSeek();
     Player.seeking = false;
     fields.editing = null;
@@ -151,7 +155,7 @@ fn viewport() rl.Rectangle {
 
 /// UI wheel gestures must not also move the scene camera.
 pub fn pointerOverUi() bool {
-    return workspace.path_entry or (workspace.fit_visible and ui.hovered(fitBounds())) or workspace.resize_mode != .none or @import("core/debug.zig").pointerOverUi() or
+    return Network.pointerOver(sceneBounds()) or workspace.path_entry or (workspace.fit_visible and ui.hovered(fitBounds())) or workspace.resize_mode != .none or @import("core/debug.zig").pointerOverUi() or
         (workspace.welcome_open and ui.hovered(welcomeBounds())) or
         ui.hovered(headerBounds()) or ui.hovered(statusBounds()) or
         (config.Interface.show_player and ui.hovered(dockBounds())) or
@@ -170,7 +174,7 @@ pub fn prepareScene(script: *ScriptScene) void {
     workspace.looks_content_height = StudioPanel.looksHeight(script, view_w);
 }
 
-pub fn frame(audio: *AudioSession, script: *ScriptScene) void {
+pub fn frame(audio: *AudioSession, script: *ScriptScene, eval: *@import("graph/Eval.zig")) void {
     ui.blocked = workspace.path_entry;
     fields.script = script;
     fields.beginFrame();
@@ -187,6 +191,7 @@ pub fn frame(audio: *AudioSession, script: *ScriptScene) void {
         workspace.resize_mode = .none;
     }
     resizePanel();
+    Network.draw(sceneBounds(), eval, !workspace.path_entry and fields.editing == null and !StudioPanel.editingText());
     drawHeader();
     if (workspace.active_tab != .none) drawPanel(script, audio);
     if (Player.draw(audio, dockBounds(), .{ .modal = workspace.path_entry, .devices_open = workspace.active_tab == .audio })) |action| switch (action) {
@@ -197,11 +202,11 @@ pub fn frame(audio: *AudioSession, script: *ScriptScene) void {
         },
     };
     drawStatusBar(audio, script);
-    workspace.fit_visible = script.usesBuiltin() and (audio.hasFile() or audio.captureActive());
+    workspace.fit_visible = !Network.open and script.usesBuiltin() and (audio.hasFile() or audio.captureActive());
     if (workspace.fit_visible and ui.button(fitBounds(), "Fit scene", false, true)) {
         workspace.fit_requested = true;
     }
-    workspace.welcome_open = !workspace.welcome_dismissed and !audio.hasFile() and !audio.captureActive();
+    workspace.welcome_open = !Network.open and !workspace.welcome_dismissed and !audio.hasFile() and !audio.captureActive();
     if (workspace.welcome_open) drawWelcome(audio);
     ui.blocked = false;
     if (workspace.path_entry) drawPathEntry(audio);
@@ -286,6 +291,7 @@ fn drawHeader() void {
         const bounds = ui.rect(tab_x + @as(f32, @floatFromInt(i)) * tab_w, 6, tab_w - 4, 28);
         if (ui.ghostButton(bounds, tab[0], workspace.active_tab == tab[1], true)) onTabChange(tab[1]);
     }
+    if (width() >= 570 and ui.ghostButton(ui.rect(tab_x + 4 * tab_w, 6, 84, 28), "Network / N", Network.open, true)) Network.toggle();
     if (ui.ghostButton(ui.rect(width() - 92, 6, 80, 28), if (workspace.active_tab == .none) "Panel / H" else "Hide / H", false, true)) {
         togglePanel();
     }

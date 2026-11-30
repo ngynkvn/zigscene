@@ -401,3 +401,5 @@ run; a selected file can still be watched for changes.
 See [ARCHITECTURE.md](../ARCHITECTURE.md) for ownership, the C boundary, rendering,
 and build details, and the [Lua 5.4 manual](https://www.lua.org/manual/5.4/) for the
 language itself.
+
+The Scene Layers graph operator renders the active Lua scene. Lua frame dimensions and pointer coordinates are local to its render canvas. Host-linked starter operators follow the existing settings registry. Independent operator instances store their parameters in the look's graph.

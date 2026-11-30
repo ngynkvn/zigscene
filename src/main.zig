@@ -86,6 +86,7 @@ test "root" {
     _ = @import("graphics/visualizers/halo.zig");
     _ = @import("gui.zig");
     _ = @import("gui/StudioPanel.zig");
+    _ = @import("gui/NodeCanvas.zig");
     _ = @import("gui/fields.zig");
     _ = @import("gui/theme.zig");
     _ = @import("gui/Player.zig");

@@ -127,7 +127,7 @@ pub fn frame(self: *App) void {
     const canvas_w: f32 = if (scene_only)
         @floatFromInt(@max(1, width))
     else
-        @max(1, @round(gui.sceneBounds().width * ui.scale_factor));
+        @max(1, @round(gui.Network.previewBounds(gui.sceneBounds()).width * ui.scale_factor));
     const canvas_h: f32 = if (scene_only)
         @floatFromInt(@max(1, height))
     else
@@ -278,7 +278,7 @@ fn updateViewport(self: *App, dt: f32) Viewport {
         self.scene_left = 0;
         return .{ .target_width = target_width, .target_height = target_height };
     }
-    const bounds = gui.sceneBounds();
+    const bounds = gui.Network.previewBounds(gui.sceneBounds());
     const target = bounds.x * ui.scale_factor;
     self.scene_left = Viewport.slide(self.scene_left, target, dt, viewport_slide_seconds);
     return .{
@@ -333,7 +333,7 @@ fn renderWindow(self: *App, viewport: Viewport, output_tex: ?rl.rl.Texture2D, al
         pet.drawHint();
     } else if (!self.performance.active) {
         ui.beginDrawing();
-        gui.frame(&self.audio, &self.script);
+        gui.frame(&self.audio, &self.script, &self.graph_eval);
         debug.render();
         ui.endDrawing();
     }
