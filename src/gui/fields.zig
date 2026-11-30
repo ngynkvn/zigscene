@@ -1,9 +1,12 @@
-//! Value rows and sliders shared by every panel, with the pointer and keyboard
-//! ownership they need: one slider drag and one numeric edit at a time.
+//! Value rows, live modulation indicators, and sliders shared by every panel,
+//! with one slider drag and one numeric edit active at a time.
 const std = @import("std");
 const rl = @import("raylib");
 const State = @import("../editor/State.zig");
 const Scene = @import("../scripting/Scene.zig");
+const settings = @import("../scripting/settings.zig");
+const Signals = @import("../modular/Signals.zig");
+const Modulation = @import("../modular/Modulation.zig");
 const controls = @import("controls.zig");
 const geometry = @import("geometry.zig");
 const ui = @import("theme.zig");
@@ -18,6 +21,9 @@ pub const inspector_base: usize = 5000;
 pub const color_base: usize = 6000;
 pub const settings_base: usize = 7000;
 pub const audio_base: usize = 7500;
+pub const signal_base: usize = 8000;
+pub const mod_amount_base: usize = 8500;
+pub const mod_strip_height: f32 = 66;
 
 /// The control that owns the current mouse drag, if any.
 pub var active_slider: ?usize = null;
@@ -45,9 +51,16 @@ fn startEditing(id: usize, current: f32) void {
     _ = std.mem.printSentinel(&editing_buffer, "{d:.3}", .{current}, 0) catch unreachable;
 }
 
+/// Height consumed by a host setting field, including its inline modulation strip if expanded.
+pub fn fieldHeight(value: *f32, scene: *const Scene) f32 {
+    const idx = settings.indexOf(value) orelse return geometry.row_height;
+    if (scene.owned[idx] or !Modulation.Matrix.isModifiableTarget(idx)) return geometry.row_height;
+    return if (Modulation.patch_ui.expanded_target == idx) geometry.row_height + mod_strip_height else geometry.row_height;
+}
+
 /// Shared scalar row with numeric editing, keyboard steps, modified dot, reset icon,
-/// right-click reset, and slider. Returns true if the user requested a reset.
-pub fn scalarRow(
+/// right-click reset, optional live modulation tick, and slider. Returns true if reset requested.
+pub fn scalarRowWithMod(
     id: usize,
     label: [:0]const u8,
     value: *f32,
@@ -57,6 +70,8 @@ pub fn scalarRow(
     hue: bool,
     locked: bool,
     modified: bool,
+    live_value: ?f32,
+    label_right_reserve: f32,
 ) bool {
     const visible = ui.overlapsView(view, y, geometry.row_height);
     if ((!visible or locked) and editing == id) editing = null;
@@ -67,8 +82,8 @@ pub fn scalarRow(
     const row_enabled = visible and !locked;
     if (was_editing and row_enabled) editing_seen = true;
     var fitted_buffer: [256]u8 = undefined;
-    ui.label(ui.fitted(label, 13, view.width - 116, &fitted_buffer), view.x + 8, y + 5, 13, if (locked) ui.faint else ui.secondary);
-    if (row_enabled) ui.tooltip(ui.rect(view.x, y, view.width - 106, 24), label);
+    ui.label(ui.fitted(label, 13, @max(40, view.width - label_right_reserve), &fitted_buffer), view.x + 8, y + 5, 13, if (locked) ui.faint else ui.secondary);
+    if (row_enabled) ui.tooltip(ui.rect(view.x, y, @max(40, view.width - label_right_reserve + 10), 24), label);
     if (!locked and modified) rl.DrawCircleV(.{ .x = view.x + 2, .y = y + 11 }, 2, ui.accent);
     const box = ui.rect(view.x + view.width - 98, y, 64, 24);
     const focused = ui.focusable(0x10000000 + id, box, row_enabled);
@@ -114,17 +129,162 @@ pub fn scalarRow(
         reset_requested = true;
         editing = null;
     }
-    _ = slider(id, ui.rect(view.x + 8, y + geometry.slider_top, view.width - 16, geometry.slider_height), value, range[0], range[1], row_enabled, hue);
+    _ = sliderWithMod(id, ui.rect(view.x + 8, y + geometry.slider_top, view.width - 16, geometry.slider_height), value, range[0], range[1], row_enabled, hue, live_value);
     controls.constrainScalar(.{ label, value, .{ range[0], range[1] } });
     return reset_requested;
 }
 
-/// Host setting row backed by the settings registry and undo defaults.
+pub fn scalarRow(
+    id: usize,
+    label: [:0]const u8,
+    value: *f32,
+    range: [2]f32,
+    view: rl.Rectangle,
+    y: f32,
+    hue: bool,
+    locked: bool,
+    modified: bool,
+) bool {
+    return scalarRowWithMod(id, label, value, range, view, y, hue, locked, modified, null, 116);
+}
+
+/// Host setting row backed by the settings registry (non-visual or without inline mod strip).
 pub fn field(id: usize, label: [:0]const u8, value: *f32, range: [2]f32, view: rl.Rectangle, y: f32, hue: bool) void {
     const locked = if (script) |scene| State.locked(value, scene) else false;
     const modified = State.changed(value);
     if (scalarRow(id, label, value, range, view, y, hue, locked, modified)) {
         if (script) |scene| State.reset(value, scene);
+    }
+}
+
+/// Visual host setting row with live modulation badge, animated track indicator, and
+/// collapsible inline modulation strip. Returns the vertical height consumed.
+pub fn fieldWithMod(id: usize, label: [:0]const u8, value: *f32, range: [2]f32, view: rl.Rectangle, y: f32, hue: bool) f32 {
+    const locked = if (script) |scene| State.locked(value, scene) else false;
+    const modified = State.changed(value);
+    const setting_idx = settings.indexOf(value);
+    const can_mod = !locked and setting_idx != null and Modulation.Matrix.isModifiableTarget(setting_idx.?);
+    const live_val = if (can_mod) Modulation.matrix.effectiveForPointer(value) else null;
+
+    // Draw the compact modulation patch badge before right-click reset checks on the row.
+    var badge_consumed_right = false;
+    if (can_mod) {
+        const idx = setting_idx.?;
+        const badge = ui.rect(view.x + view.width - 128, y + 2, 24, 20);
+        const visible = ui.overlapsView(view, y, geometry.row_height);
+        const primary = Modulation.matrix.primaryRouteForPointer(value);
+        const expanded = Modulation.patch_ui.expanded_target == idx;
+        const armed = Modulation.patch_ui.armed_channel != null;
+        const badge_label: [:0]const u8 = if (primary) |r| r.channel.shortTag() else "~";
+        const over_badge = visible and ui.hovered(badge);
+        if (over_badge and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT)) {
+            Modulation.matrix.removeForTarget(idx);
+            if (expanded) Modulation.patch_ui.expanded_target = null;
+            badge_consumed_right = true;
+        }
+        const active_style = primary != null or expanded;
+        const bg = if (armed and over_badge) ui.accent else if (active_style) ui.accent_soft else if (over_badge) ui.raised else ui.field;
+        const border_col = if (armed or active_style) ui.accent else if (over_badge) ui.muted else ui.divider;
+        const ink = if (armed and over_badge) ui.on_accent else if (active_style) ui.accent else ui.muted;
+        ui.framed(badge, 3, bg, border_col);
+        ui.centered(badge_label, badge, 10, ink);
+        if (over_badge) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
+        if (visible) {
+            const tip: [:0]const u8 = if (armed)
+                "Click to patch armed signal here"
+            else if (primary != null)
+                "Edit modulation (right-click to clear)"
+            else
+                "Modulate with a live audio/LFO signal";
+            ui.tooltip(badge, tip);
+        }
+        var id_buf: [32]u8 = undefined;
+        const stable_name = std.mem.printSentinel(&id_buf, "mod_{d}", .{idx}, 0) catch "mod";
+        if (ui.activate(badge, stable_name, visible)) {
+            editing = null;
+            if (Modulation.patch_ui.armed_channel) |ch| {
+                _ = Modulation.matrix.setTargetRoute(idx, ch, 0.25, false);
+                Modulation.patch_ui.expanded_target = idx;
+                Modulation.patch_ui.armed_channel = null;
+            } else {
+                Modulation.patch_ui.expanded_target = if (expanded) null else idx;
+            }
+        }
+    }
+
+    const reset_req = scalarRowWithMod(id, label, value, range, view, y, hue, locked, modified, live_val, if (can_mod) 144 else 116);
+    if (reset_req and !badge_consumed_right) {
+        if (script) |scene| State.reset(value, scene);
+    }
+
+    if (can_mod and Modulation.patch_ui.expanded_target == setting_idx.?) {
+        drawModStrip(setting_idx.?, view, y + geometry.row_height);
+        return geometry.row_height + mod_strip_height;
+    }
+    return geometry.row_height;
+}
+
+fn drawModStrip(setting_idx: usize, view: rl.Rectangle, y: f32) void {
+    const strip = ui.rect(view.x + 4, y + 2, view.width - 8, mod_strip_height - 6);
+    if (!ui.overlapsView(view, strip.y, strip.height)) return;
+    ui.framed(strip, 4, ui.well, ui.divider);
+
+    const route_idx = Modulation.matrix.findByTarget(setting_idx);
+    const active_ch: ?Signals.Channel = if (route_idx) |ri| Modulation.matrix.routes[ri].channel else null;
+
+    // Row 1: quick signal source selector chips
+    const quick = [_]Signals.Channel{ .bass, .mid, .high, .energy, .pulse, .lfo1, .lfo2, .env1, .env2 };
+    const pad: f32 = 4;
+    const chip_w = (strip.width - pad * 2 - @as(f32, @floatFromInt(quick.len - 1)) * 2) / @as(f32, @floatFromInt(quick.len));
+    for (quick, 0..) |ch, i| {
+        const cx = strip.x + pad + @as(f32, @floatFromInt(i)) * (chip_w + 2);
+        const chip = ui.rect(cx, strip.y + 4, chip_w, 20);
+        const sel = active_ch == ch;
+        const over = ui.hovered(chip);
+        ui.framed(chip, 3, if (sel) ui.accent_soft else if (over) ui.raised else ui.control, if (sel) ui.accent else ui.divider);
+        ui.centered(ch.shortTag(), chip, 9, if (sel) ui.accent else ui.text);
+        if (over) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
+        ui.tooltip(chip, ch.label());
+        var name_buf: [24]u8 = undefined;
+        const chip_name = std.mem.printSentinel(&name_buf, "mch_{d}_{d}", .{ setting_idx, i }, 0) catch "mch";
+        if (ui.activate(chip, chip_name, true)) {
+            const amt: f32 = if (route_idx) |ri| Modulation.matrix.routes[ri].amount else 0.25;
+            const inv: bool = if (route_idx) |ri| Modulation.matrix.routes[ri].invert else false;
+            _ = Modulation.matrix.setTargetRoute(setting_idx, ch, amt, inv);
+        }
+    }
+
+    // Row 2: depth slider, enable, invert, clear
+    const row_y = strip.y + 30;
+    if (Modulation.matrix.findByTarget(setting_idx)) |ri| {
+        const route = &Modulation.matrix.routes[ri];
+        var pct_buf: [24]u8 = undefined;
+        const pct: i32 = @intFromFloat(@round(route.amount * 100));
+        const sign: []const u8 = if (pct > 0) "+" else "";
+        const pct_label = std.mem.printSentinel(&pct_buf, "{s}{d}%", .{ sign, pct }, 0) catch "0%";
+        ui.label(pct_label, strip.x + 6, row_y + 5, 11, if (route.enabled) ui.accent else ui.muted);
+        const slider_x = strip.x + 48;
+        const clear_w: f32 = 22;
+        const inv_w: f32 = 28;
+        const on_w: f32 = 28;
+        const slider_w = @max(32, strip.width - 54 - on_w - inv_w - clear_w - 14);
+        _ = slider(mod_amount_base, ui.rect(slider_x, row_y + 2, slider_w, 18), &route.amount, -1.0, 1.0, route.enabled, false);
+        route.amount = Modulation.Route.clampedAmount(route.amount);
+        const on_rect = ui.rect(slider_x + slider_w + 4, row_y, on_w, 22);
+        if (ui.buttonWithId(on_rect, if (route.enabled) "On" else "Off", 0x30000300, route.enabled, true)) {
+            route.enabled = !route.enabled;
+        }
+        ui.tooltip(on_rect, "Enable or bypass this modulation");
+        const inv_rect = ui.rect(on_rect.x + on_w + 4, row_y, inv_w, 22);
+        if (ui.buttonWithId(inv_rect, "Inv", 0x30000301, route.invert, route.enabled)) route.invert = !route.invert;
+        ui.tooltip(inv_rect, "Invert signal polarity");
+        const clr_rect = ui.rect(inv_rect.x + inv_w + 4, row_y, clear_w, 22);
+        if (ui.iconButton(clr_rect, .close, "Remove modulation", false, true)) {
+            Modulation.matrix.removeForTarget(setting_idx);
+            Modulation.patch_ui.expanded_target = null;
+        }
+    } else {
+        ui.label("Pick a signal above to modulate this parameter.", strip.x + 8, row_y + 5, 11, ui.muted);
     }
 }
 
@@ -174,8 +334,12 @@ pub fn compactNumberBox(id: usize, bounds: rl.Rectangle, value: *f32, range: [2]
     controls.constrainScalar(.{ tip, value, .{ range[0], range[1] } });
 }
 
-/// A generous hit area around a slim track; drag ownership survives leaving it.
 pub fn slider(id: usize, bounds: rl.Rectangle, value: *f32, min: f32, max: f32, enabled: bool, hue: bool) bool {
+    return sliderWithMod(id, bounds, value, min, max, enabled, hue, null);
+}
+
+/// A generous hit area around a slim track; drag ownership survives leaving it.
+pub fn sliderWithMod(id: usize, bounds: rl.Rectangle, value: *f32, min: f32, max: f32, enabled: bool, hue: bool, live_value: ?f32) bool {
     // Host and Lua fields register their numeric box; standalone sliders (volume) register here.
     if (id == volume_id and ui.focusable(0x20000000 + id, bounds, enabled) and !ui.typing) {
         const step = (max - min) / (if (rl.IsKeyDown(rl.KEY_LEFT_SHIFT) or rl.IsKeyDown(rl.KEY_RIGHT_SHIFT)) @as(f32, 1000) else 100);
@@ -208,6 +372,16 @@ pub fn slider(id: usize, bounds: rl.Rectangle, value: *f32, min: f32, max: f32, 
         ui.rounded(ui.rect(bounds.x, cy - 1.5, bounds.width, 3), 1.5, ui.selection);
         if (ratio > 0) ui.rounded(ui.rect(bounds.x, cy - 1.5, @max(3, bounds.width * ratio), 3), 1.5, if (enabled) ui.accent else ui.faint);
     }
+    // Live animated modulation span + real-time value marker.
+    if (live_value) |live| if (max > min) {
+        const live_ratio = std.math.clamp((live - min) / (max - min), 0, 1);
+        const base_x = bounds.x + ratio * bounds.width;
+        const live_x = bounds.x + live_ratio * bounds.width;
+        const left = @min(base_x, live_x);
+        const span = @abs(live_x - base_x);
+        if (span > 0.5) ui.rounded(ui.rect(left, cy - 2.5, span, 5), 2, rl.Fade(ui.accent_hover, 0.6));
+        rl.DrawCircleV(.{ .x = live_x, .y = cy }, 3.2, ui.accent_hover);
+    };
     // A white knob with a dark ring stays legible over both track colors.
     const center = rl.Vector2{ .x = bounds.x + ratio * bounds.width, .y = cy };
     const radius: f32 = if (over or dragging) 6.5 else 5.5;

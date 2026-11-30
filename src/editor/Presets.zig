@@ -4,11 +4,25 @@ const builtin = @import("builtin");
 const settings = @import("../scripting/settings.zig");
 const State = @import("State.zig");
 const Scene = @import("../scripting/Scene.zig");
+const Signals = @import("../modular/Signals.zig");
+const Modulation = @import("../modular/Modulation.zig");
 const allocator = @import("../core/memory.zig").allocator;
 pub const capacity = 24;
 pub const cue_count = 4;
 const Pair = struct { name: []const u8, value: f64 };
-const Record = struct { name: []const u8, scene: []const u8 = "", example: ?Scene.Example = null, values: []const Pair, params: []const Pair = &.{} };
+const ModRecord = struct { channel: []const u8, target: []const u8, amount: f64, invert: bool = false, enabled: bool = true };
+const LfoRecord = struct { shape: Signals.LfoShape = .sine, rate_hz: f64 = 0.5 };
+const EnvRecord = struct { source: Signals.EnvelopeSource = .bass, gain: f64 = 1.6, attack: f64 = 0.02, release: f64 = 0.22 };
+const Record = struct {
+    name: []const u8,
+    scene: []const u8 = "",
+    example: ?Scene.Example = null,
+    values: []const Pair,
+    params: []const Pair = &.{},
+    modulations: []const ModRecord = &.{},
+    lfos: ?[2]LfoRecord = null,
+    envelopes: ?[2]EnvRecord = null,
+};
 const Document = struct {
     version: u32 = 1,
     presets: []const Record,
@@ -25,6 +39,7 @@ pub const Preset = struct {
     param_ids: [16][48]u8 = @splat(@splat(0)),
     param_values: [16]f32 = @splat(0),
     param_count: usize = 0,
+    modulations: Modulation.Snapshot = .{},
 
     pub fn name(self: *const Preset) [:0]const u8 {
         return std.mem.span(@as([*:0]const u8, @ptrCast(&self.name_buffer)));
@@ -36,7 +51,8 @@ pub const Preset = struct {
     pub fn capture(scene: *Scene, name_text: []const u8) !Preset {
         const label = std.mem.trim(u8, name_text, " \t\r\n");
         if (label.len == 0 or label.len >= 64 or std.mem.indexOfScalar(u8, label, 0) != null) return error.InvalidName;
-        var result: Preset = .{ .values = State.Snapshot.capture(scene).values, .example = scene.example };
+        const snap = State.Snapshot.capture(scene);
+        var result: Preset = .{ .values = snap.values, .example = scene.example, .modulations = snap.modulations };
         @memcpy(result.name_buffer[0..label.len], label);
         if (scene.path().len > 0) {
             if (builtin.os.tag == .emscripten) return error.SceneUnavailable;
@@ -58,6 +74,7 @@ pub const Preset = struct {
         State.history.record(scene);
         const original = settings.snapshot();
         const original_previous = scene.previous;
+        const original_modulations = Modulation.matrix.snapshot(&Signals.bus);
         // Setup must see the saved baseline too, not the outgoing look.
         for (settings.entries, self.values, 0..) |entry, value, i| {
             if (!entry.visual()) continue;
@@ -66,6 +83,7 @@ pub const Preset = struct {
         errdefer {
             for (settings.entries, original) |entry, value| entry.set(value.value);
             scene.previous = original_previous;
+            Modulation.matrix.applySnapshot(&Signals.bus, &original_modulations);
         }
         // The scene loader retains its VM on compile/read failure. Retain its
         // reference as well so a failed preset cannot change future reloads.
@@ -94,6 +112,7 @@ pub const Preset = struct {
                 }
             }
         }
+        Modulation.matrix.applySnapshot(&Signals.bus, &self.modulations);
         State.history.revision = scene.revision;
         State.history.record(scene);
     }
@@ -136,20 +155,60 @@ pub const Store = struct {
     }
 
     pub fn encode(self: *const Store, gpa: std.mem.Allocator) ![]u8 {
-        var records: [capacity]Record = undefined;
-        var values: [capacity][settings.entries.len]Pair = undefined;
-        var params: [capacity][16]Pair = undefined;
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        const scratch = arena.allocator();
+        const records = try scratch.alloc(Record, self.len);
         for (self.items[0..self.len], 0..) |*item, index| {
+            var values = try scratch.alloc(Pair, settings.entries.len);
             var count: usize = 0;
             for (settings.entries, item.values) |entry, value| {
                 if (!entry.visual()) continue;
-                values[index][count] = .{ .name = entry.name, .value = value };
+                values[count] = .{ .name = entry.name, .value = value };
                 count += 1;
             }
-            for (0..item.param_count) |i| params[index][i] = .{ .name = std.mem.sliceTo(&item.param_ids[i], 0), .value = item.param_values[i] };
-            records[index] = .{ .name = item.name(), .scene = item.path(), .example = item.example, .values = values[index][0..count], .params = params[index][0..item.param_count] };
+            const params = try scratch.alloc(Pair, item.param_count);
+            for (0..item.param_count) |i| params[i] = .{ .name = std.mem.sliceTo(&item.param_ids[i], 0), .value = item.param_values[i] };
+            const mod_count = @min(item.modulations.len, Modulation.max_routes);
+            var mods = try scratch.alloc(ModRecord, mod_count);
+            var valid_mods: usize = 0;
+            for (item.modulations.routes[0..mod_count]) |route| {
+                if (!Modulation.Matrix.isModifiableTarget(route.target)) continue;
+                mods[valid_mods] = .{
+                    .channel = route.channel.id(),
+                    .target = settings.entries[route.target].name,
+                    .amount = route.amount,
+                    .invert = route.invert,
+                    .enabled = route.enabled,
+                };
+                valid_mods += 1;
+            }
+            const default_sig: Signals.ConfigSnapshot = .{};
+            const has_sig = !item.modulations.signals.eql(default_sig);
+            var lfos: ?[2]LfoRecord = null;
+            var envs: ?[2]EnvRecord = null;
+            if (has_sig) {
+                lfos = .{
+                    .{ .shape = item.modulations.signals.lfos[0].shape, .rate_hz = item.modulations.signals.lfos[0].rate_hz },
+                    .{ .shape = item.modulations.signals.lfos[1].shape, .rate_hz = item.modulations.signals.lfos[1].rate_hz },
+                };
+                envs = .{
+                    .{ .source = item.modulations.signals.envelopes[0].source, .gain = item.modulations.signals.envelopes[0].gain, .attack = item.modulations.signals.envelopes[0].attack, .release = item.modulations.signals.envelopes[0].release },
+                    .{ .source = item.modulations.signals.envelopes[1].source, .gain = item.modulations.signals.envelopes[1].gain, .attack = item.modulations.signals.envelopes[1].attack, .release = item.modulations.signals.envelopes[1].release },
+                };
+            }
+            records[index] = .{
+                .name = item.name(),
+                .scene = item.path(),
+                .example = item.example,
+                .values = values[0..count],
+                .params = params,
+                .modulations = mods[0..valid_mods],
+                .lfos = lfos,
+                .envelopes = envs,
+            };
         }
-        var doc: Document = .{ .presets = records[0..self.len], .swatches = self.swatches };
+        var doc: Document = .{ .presets = records, .swatches = self.swatches };
         for (self.cues, &doc.cues) |cue, *label| {
             if (cue) |index| label.* = self.items[index].name();
         }
@@ -163,7 +222,7 @@ pub const Store = struct {
         if (doc.version != 1 or doc.presets.len > capacity) return error.InvalidLibrary;
         var next: Store = .{};
         for (doc.presets) |record| {
-            if (record.name.len == 0 or record.name.len >= 64 or record.scene.len >= 4096 or record.params.len > 16 or
+            if (record.name.len == 0 or record.name.len >= 64 or record.scene.len >= 4096 or record.params.len > 16 or record.modulations.len > Modulation.max_routes or
                 std.mem.indexOfScalar(u8, record.name, 0) != null or std.mem.indexOfScalar(u8, record.scene, 0) != null) return error.InvalidLibrary;
             var item: Preset = .{ .values = State.defaults, .example = record.example };
             @memcpy(item.name_buffer[0..record.name.len], record.name);
@@ -180,6 +239,48 @@ pub const Store = struct {
                 @memcpy(item.param_ids[i][0..pair.name.len], pair.name);
                 item.param_values[i] = @floatCast(pair.value);
                 item.param_count += 1;
+            }
+            for (record.modulations) |mod| {
+                if (!std.math.isFinite(mod.amount)) return error.InvalidLibrary;
+                const ch = Signals.Channel.fromId(mod.channel) orelse continue;
+                const target_idx = settings.find(mod.target) orelse continue;
+                if (!Modulation.Matrix.isModifiableTarget(target_idx)) continue;
+                const decoded: Modulation.Route = .{
+                    .channel = ch,
+                    .target = @intCast(target_idx),
+                    .amount = Modulation.Route.clampedAmount(@floatCast(mod.amount)),
+                    .invert = mod.invert,
+                    .enabled = mod.enabled,
+                };
+                var replaced_existing = false;
+                for (item.modulations.routes[0..item.modulations.len]) |*existing| {
+                    if (existing.channel == ch and existing.target == target_idx) {
+                        existing.* = decoded;
+                        replaced_existing = true;
+                        break;
+                    }
+                }
+                if (!replaced_existing and item.modulations.len < Modulation.max_routes) {
+                    item.modulations.routes[item.modulations.len] = decoded;
+                    item.modulations.len += 1;
+                }
+            }
+            if (record.lfos) |lfos| {
+                for (lfos, 0..) |lfo, i| {
+                    if (!std.math.isFinite(lfo.rate_hz)) return error.InvalidLibrary;
+                    item.modulations.signals.lfos[i] = (Signals.LfoConfig{ .shape = lfo.shape, .rate_hz = @floatCast(lfo.rate_hz) }).clamped();
+                }
+            }
+            if (record.envelopes) |envs| {
+                for (envs, 0..) |env, i| {
+                    if (!std.math.isFinite(env.gain) or !std.math.isFinite(env.attack) or !std.math.isFinite(env.release)) return error.InvalidLibrary;
+                    item.modulations.signals.envelopes[i] = (Signals.EnvelopeConfig{
+                        .source = env.source,
+                        .gain = @floatCast(env.gain),
+                        .attack = @floatCast(env.attack),
+                        .release = @floatCast(env.release),
+                    }).clamped();
+                }
             }
             _ = try next.put(item, false);
         }
@@ -481,4 +582,51 @@ test "deleting a preset updates cues and rolls back on save failure" {
     try std.testing.expectEqualStrings("Third", store.items[1].name());
     try std.testing.expectEqual([cue_count]?usize{ 0, null, 1, null }, store.cues);
     try std.testing.expectError(error.OutOfBounds, deletePreset(9));
+}
+
+test "presets serialize modulation routes and signal configs and roll back on failed scene apply" {
+    const before = settings.snapshot();
+    const old_mod = Modulation.matrix.snapshot(&Signals.bus);
+    defer {
+        for (settings.entries, before) |entry, old| entry.set(old.value);
+        Modulation.matrix.applySnapshot(&Signals.bus, &old_mod);
+    }
+    State.initDefaults();
+    Modulation.matrix.clear();
+    Signals.bus.resetConfig();
+
+    const radius = settings.find("halo.radius").?;
+    _ = Modulation.matrix.addOrUpdate(.bass, radius, 0.55, true);
+    Signals.bus.lfos[0].config = .{ .shape = .saw, .rate_hz = 2.0 };
+    Signals.bus.envelopes[1].config = .{ .source = .mid, .gain = 3.0, .attack = 0.05, .release = 0.4 };
+
+    var scene: Scene = .{};
+    defer scene.deinit();
+    var library: Store = .{};
+    _ = try library.put(try Preset.capture(&scene, "Bass Halo"), false);
+    const json = try library.encode(std.testing.allocator);
+    defer std.testing.allocator.free(json);
+
+    Modulation.matrix.clear();
+    Signals.bus.resetConfig();
+
+    var restored: Store = .{};
+    try restored.decode(json);
+    try restored.items[0].apply(&scene);
+    try std.testing.expectEqual(@as(usize, 1), Modulation.matrix.len);
+    try std.testing.expectEqual(Signals.Channel.bass, Modulation.matrix.routes[0].channel);
+    try std.testing.expectEqual(@as(u16, @intCast(radius)), Modulation.matrix.routes[0].target);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.55), Modulation.matrix.routes[0].amount, 0.001);
+    try std.testing.expect(Modulation.matrix.routes[0].invert);
+    try std.testing.expectEqual(Signals.LfoShape.saw, Signals.bus.lfos[0].config.shape);
+    try std.testing.expectApproxEqAbs(@as(f32, 2.0), Signals.bus.lfos[0].config.rate_hz, 0.001);
+    try std.testing.expectEqual(Signals.EnvelopeSource.mid, Signals.bus.envelopes[1].config.source);
+
+    // A preset with a missing Lua file must roll back modulations too.
+    var broken = restored.items[0];
+    broken.modulations.len = 0;
+    const missing = ".zig-cache/missing-mod-scene.lua";
+    @memcpy(broken.path_buffer[0..missing.len], missing);
+    try std.testing.expectError(error.SceneUnavailable, broken.apply(&scene));
+    try std.testing.expectEqual(@as(usize, 1), Modulation.matrix.len);
 }

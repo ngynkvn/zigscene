@@ -33,11 +33,14 @@ pub fn focusable(id: u64, bounds: rl.Rectangle, enabled: bool) bool {
     if (active) rl.DrawRectangleRoundedLinesEx(rect(bounds.x - 2, bounds.y - 2, bounds.width + 4, bounds.height + 4), 0.15, 6, 1, accent);
     return active;
 }
-pub fn activate(bounds: rl.Rectangle, name: []const u8, enabled: bool) bool {
-    const focused = focusable(controlId(bounds, name), bounds, enabled);
+pub fn activateWithId(bounds: rl.Rectangle, id: u64, enabled: bool) bool {
+    const focused = focusable(id, bounds, enabled);
     const space = rl.IsKeyPressed(rl.KEY_SPACE) and !rl.IsKeyDown(rl.KEY_LEFT_SHIFT) and !rl.IsKeyDown(rl.KEY_RIGHT_SHIFT);
     return !blocked and enabled and ((hovered(bounds) and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) or
         (focused and !typing and (rl.IsKeyPressed(rl.KEY_ENTER) or space)));
+}
+pub fn activate(bounds: rl.Rectangle, name: []const u8, enabled: bool) bool {
+    return activateWithId(bounds, controlId(bounds, name), enabled);
 }
 pub fn tooltip(bounds: rl.Rectangle, value: [:0]const u8) void {
     if (!hovered(bounds)) return;
@@ -259,19 +262,22 @@ const ButtonKind = enum {
 };
 
 pub fn button(bounds: rl.Rectangle, value: [:0]const u8, selected: bool, enabled: bool) bool {
-    return styledButton(bounds, value, .normal, selected, enabled);
+    return styledButton(bounds, value, .normal, selected, enabled, null);
+}
+pub fn buttonWithId(bounds: rl.Rectangle, value: [:0]const u8, id: u64, selected: bool, enabled: bool) bool {
+    return styledButton(bounds, value, .normal, selected, enabled, id);
 }
 pub fn primaryButton(bounds: rl.Rectangle, value: [:0]const u8, enabled: bool) bool {
-    return styledButton(bounds, value, .primary, false, enabled);
+    return styledButton(bounds, value, .primary, false, enabled, null);
 }
 pub fn secondaryButton(bounds: rl.Rectangle, value: [:0]const u8, enabled: bool) bool {
-    return styledButton(bounds, value, .secondary, false, enabled);
+    return styledButton(bounds, value, .secondary, false, enabled, null);
 }
 pub fn ghostButton(bounds: rl.Rectangle, value: [:0]const u8, selected: bool, enabled: bool) bool {
-    return styledButton(bounds, value, .ghost, selected, enabled);
+    return styledButton(bounds, value, .ghost, selected, enabled, null);
 }
 
-fn styledButton(bounds: rl.Rectangle, value: [:0]const u8, kind: ButtonKind, selected: bool, enabled: bool) bool {
+fn styledButton(bounds: rl.Rectangle, value: [:0]const u8, kind: ButtonKind, selected: bool, enabled: bool, explicit_id: ?u64) bool {
     const over = enabled and hovered(bounds);
     const pill = bounds.height / 2;
     switch (kind) {
@@ -285,7 +291,7 @@ fn styledButton(bounds: rl.Rectangle, value: [:0]const u8, kind: ButtonKind, sel
     buttonLabel(value, bounds, if (bounds.height < 24) 12 else 13, ink, hint);
     if (over) requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
     tooltip(bounds, value);
-    return activate(bounds, value, enabled);
+    return if (explicit_id) |id| activateWithId(bounds, id, enabled) else activate(bounds, value, enabled);
 }
 
 /// "Capture / M" shows its shortcut dimmer, like a menu accelerator.

@@ -99,4 +99,6 @@ test "root" {
     _ = @import("core/preferences.zig");
     _ = @import("scripting/render.zig");
     _ = @import("scripting/tests.zig");
+    _ = @import("modular/Signals.zig");
+    _ = @import("modular/Modulation.zig");
 }

@@ -18,6 +18,8 @@ const rl = @import("raylib.zig");
 const Renderer = @import("shader/shader.zig").Renderer;
 const Highlight = graphics.Highlight;
 const Motion = @import("graphics/Motion.zig");
+const Signals = @import("modular/Signals.zig");
+const Modulation = @import("modular/Modulation.zig");
 const ScriptScene = @import("scripting/Scene.zig");
 const Viewport = graphics.Viewport;
 /// Time constant for the scene sliding clear of the side panel.
@@ -104,6 +106,13 @@ pub fn frame(self: *App) void {
     }
     _ = processor.update(dt);
     self.motion.update(dt, processor.rms_energy, processor.on_beat);
+    Signals.bus.update(dt, .{
+        .rms = processor.rms_energy,
+        .bands = processor.bands,
+        .peak = processor.input_peak,
+        .energy = self.motion.energy,
+        .pulse = self.motion.pulse,
+    });
     const viewport = self.updateViewport(dt);
     const mouse = rl.GetMousePosition();
     const scene_only = pet.compact() or self.performance.active;
@@ -133,6 +142,10 @@ pub fn frame(self: *App) void {
         .mouse_down = @intFromBool(accepts_pointer and rl.IsMouseButtonDown(rl.rl.MOUSE_BUTTON_LEFT)),
     });
     if (!self.performance.active) gui.prepareScene(&self.script);
+    // Apply signal modulation non-destructively for scene and shader rendering only;
+    // restored before UI drawing, undo recording, preset capture, or preference saves.
+    var mod_guard = Modulation.matrix.applyFrame(&Signals.bus, &self.script);
+    defer mod_guard.restore();
     const scene: graphics.Frame = .{
         .dt = dt,
         .time = self.elapsed,
@@ -154,7 +167,7 @@ pub fn frame(self: *App) void {
     const audio_end = rl.rl.GetTime();
     self.renderScene(scene);
     const scene_end = rl.rl.GetTime();
-    const ui_end = self.renderWindow(dt, viewport, scene.focus);
+    const ui_end = self.renderWindow(dt, viewport, scene.focus, &mod_guard);
     debug.record(.{ .audio = audio_end - frame_start, .scene = scene_end - audio_end, .ui = ui_end - scene_end, .present = rl.rl.GetTime() - ui_end });
     self.applyWindowOpacity();
     self.applyFpsLimit();
@@ -211,7 +224,7 @@ fn applyFpsLimit(self: *App) void {
 }
 
 fn applyExitKey(self: *App) void {
-    const key: c_int = if (self.performance.active or gui.editingValue()) rl.rl.KEY_NULL else rl.rl.KEY_ESCAPE;
+    const key: c_int = if (self.performance.active or gui.editingValue() or Modulation.patch_ui.armed_channel != null) rl.rl.KEY_NULL else rl.rl.KEY_ESCAPE;
     if (key == self.applied_exit_key) return;
     rl.rl.SetExitKey(key);
     self.applied_exit_key = key;
@@ -261,7 +274,7 @@ fn renderScene(self: *App, scene: graphics.Frame) void {
     self.script.render(scene.camera, viewport);
 }
 
-fn renderWindow(self: *App, dt: f32, viewport: Viewport, focus: Highlight) f64 {
+fn renderWindow(self: *App, dt: f32, viewport: Viewport, focus: Highlight, mod_guard: *Modulation.FrameGuard) f64 {
     rl.BeginDrawing();
     var background = ui.background;
     const alpha = if (self.performance.active) 1 else if (pet.compact()) 0 else std.math.clamp(Config.Shader.alpha_factor, 0, 1);
@@ -286,6 +299,9 @@ fn renderWindow(self: *App, dt: f32, viewport: Viewport, focus: Highlight) f64 {
         rl.WHITE,
     );
     rl.EndShaderMode();
+
+    // Restore base values before UI, undo recording, and preset actions run.
+    mod_guard.restore();
 
     if (self.performance.blackout) {
         rl.rl.DrawRectangle(0, 0, rl.GetScreenWidth(), rl.GetScreenHeight(), rl.rl.BLACK);

@@ -13,6 +13,7 @@ const ui = @import("gui/theme.zig");
 const rl = @import("raylib");
 const Player = @import("gui/Player.zig");
 const ScriptScene = @import("scripting/Scene.zig");
+const Modulation = @import("modular/Modulation.zig");
 const Element = @import("graphics/Highlight.zig").Element;
 
 pub const Direction = enum { horizontal, vertical };
@@ -85,6 +86,7 @@ pub fn onTabChange(next: Tab) void {
     StudioPanel.stopTextEditing();
     fields.active_slider = null;
     workspace.resize_mode = .none;
+    Modulation.patch_ui.reset();
     if (next != .audio) workspace.devices_return_tab = null;
     workspace.saved_scroll[@intCast(@backingInt(workspace.active_tab))] = workspace.scroll;
     workspace.active_tab = next;
@@ -124,6 +126,7 @@ pub fn cancelInteraction(audio: *AudioSession, script: *ScriptScene) void {
     StudioPanel.stopTextEditing();
     fields.active_slider = null;
     workspace.resize_mode = .none;
+    Modulation.patch_ui.reset();
     State.history.record(script);
 }
 
@@ -635,7 +638,7 @@ fn resizeModeAt(p: rl.Rectangle, mouse: rl.Vector2) ResizeMode {
 }
 
 fn resizePanel() void {
-    if (workspace.active_tab == .none) return;
+    if (workspace.active_tab == .none or ui.blocked) return;
     const p = panel();
     const mouse = ui.mousePosition();
     const hover_mode = resizeModeAt(p, mouse);

@@ -1,5 +1,5 @@
-//! Unified Layers inspector (scene stack, search, rich HSV swatches, Lua params)
-//! and Looks library (starters, Lua scenes, presets, live cues).
+//! Unified Layers inspector (scene stack, live CHOP signals, search, rich HSV swatches,
+//! Lua params) and Looks library (starters, Lua scenes, presets, live cues).
 const std = @import("std");
 const rl = @import("raylib");
 const ui = @import("theme.zig");
@@ -11,6 +11,8 @@ const State = @import("../editor/State.zig");
 const Presets = @import("../editor/Presets.zig");
 const Looks = @import("../editor/Looks.zig");
 const Scene = @import("../scripting/Scene.zig");
+const Signals = @import("../modular/Signals.zig");
+const Modulation = @import("../modular/Modulation.zig");
 const ScriptPanel = @import("ScriptPanel.zig");
 const Highlight = @import("../graphics/Highlight.zig");
 const Element = Highlight.Element;
@@ -19,6 +21,7 @@ pub const Target = union(enum) {
     layer: Element,
     post_fx,
     motion,
+    signals,
     lua,
 
     pub fn eql(a: Target, b: Target) bool {
@@ -45,6 +48,7 @@ pub var state: PanelState = .{};
 
 pub fn resetWorkspace() void {
     state = .{};
+    Modulation.patch_ui.reset();
 }
 
 pub fn editingText() bool {
@@ -60,12 +64,14 @@ pub fn selectLayer(element: Element) void {
     state.search = @splat(0);
     state.expanded_color = firstColorFor(element);
     fields.editing = null;
+    Modulation.patch_ui.expanded_target = null;
 }
 
 pub fn selectLua() void {
     state.selected = .lua;
     state.search = @splat(0);
     fields.editing = null;
+    Modulation.patch_ui.expanded_target = null;
 }
 
 /// Keep the Layers inspector from staying stranded on `.lua` after a script unloads.
@@ -159,6 +165,7 @@ pub fn loadPreset(scene: *Scene, index: usize) bool {
     state.notice = "Loaded. Undo returns to your previous look.";
     state.active_text = .none;
     Element.solo = null;
+    Modulation.patch_ui.reset();
     if (scene.runtime != null and !scene.usesBuiltin()) state.selected = .lua else syncSelection(scene);
     return true;
 }
@@ -177,7 +184,8 @@ pub fn cueShortcuts(scene: *Scene, number_keys: bool) void {
 
 const stack_row_h: f32 = 28;
 const stack_row_step: f32 = 30;
-const expanded_color_h: f32 = 3 * geometry.row_height + 64;
+const armed_banner_h: f32 = 34;
+const expanded_color_base_h: f32 = 64;
 
 fn showLuaRow(scene: *const Scene) bool {
     return scene.runtime != null or scene.canReload() or scene.errorMessage().len > 0;
@@ -189,8 +197,9 @@ fn stackSectionHeight(scene: *const Scene) f32 {
     if (!scene.usesBuiltin()) h += 20; // "Replaced by Lua scene" note
     h += @as(f32, @floatFromInt(Element.all.len)) * stack_row_step;
     h += 10; // divider
-    h += 2 * stack_row_step; // Post FX + Audio & Motion
+    h += 3 * stack_row_step; // Post FX + Audio & Motion + Signals (CHOP)
     h += 12; // spacing
+    if (Modulation.patch_ui.armed_channel != null) h += armed_banner_h;
     return h;
 }
 
@@ -216,7 +225,7 @@ fn matchesTargetScalar(entry: settings.Setting, target: Target) bool {
         .layer => |layer| std.mem.startsWith(u8, entry.name, layer.prefix()) and !isColorSetting(entry),
         .post_fx => std.mem.startsWith(u8, entry.name, "shader."),
         .motion => std.mem.startsWith(u8, entry.name, "motion.") or std.mem.startsWith(u8, entry.name, "audio."),
-        .lua => false,
+        .signals, .lua => false,
     };
 }
 
@@ -252,16 +261,35 @@ fn matchesSearch(entry: settings.Setting, query: []const u8) bool {
         std.ascii.findIgnoreCase(friendlyName(entry, &buffer, true), query) != null;
 }
 
+fn colorExpandedHeight(entry: ColorEntry, scene: *const Scene) f32 {
+    return fields.fieldHeight(entry.h, scene) +
+        fields.fieldHeight(entry.s, scene) +
+        fields.fieldHeight(entry.v, scene) +
+        expanded_color_base_h;
+}
+
+fn signalsInspectorHeight() f32 {
+    var h: f32 = 28; // Live channels heading
+    h += @as(f32, @floatFromInt(Signals.Channel.count)) * 30;
+    h += 14 + 28; // LFOs heading
+    h += 2 * (34 + geometry.row_height); // 2 LFOs (shape row + rate slider)
+    h += 10 + 28; // Envelopes heading
+    h += 2 * (34 + 3 * geometry.row_height); // 2 Envelopes (source row + gain/attack/release)
+    h += 14 + 28; // Active patches heading
+    h += if (Modulation.matrix.len == 0) 26 else @as(f32, @floatFromInt(Modulation.matrix.len)) * 54;
+    return h + 16;
+}
+
 pub fn layersHeight(scene: *Scene, width: f32) f32 {
     var h = stackSectionHeight(scene);
-    // Search input + selected header
+    // Search input
     h += 38;
     const query = std.mem.sliceTo(&state.search, 0);
     if (query.len > 0) {
         h += 28;
         var matched: usize = 0;
         for (settings.entries) |entry| if (matchesSearch(entry, query)) {
-            h += geometry.row_height;
+            h += fields.fieldHeight(entry.target.scalar, scene);
             matched += 1;
         };
         if (matched == 0) h += 28;
@@ -274,9 +302,12 @@ pub fn layersHeight(scene: *Scene, width: f32) f32 {
         .lua => {
             h += ScriptPanel.inspectorHeight(scene, width);
         },
+        .signals => {
+            h += signalsInspectorHeight();
+        },
         .post_fx, .motion => {
             for (settings.entries) |entry| if (matchesTargetScalar(entry, state.selected)) {
-                h += geometry.row_height;
+                h += fields.fieldHeight(entry.target.scalar, scene);
             };
             if (state.selected == .post_fx) h += 24;
         },
@@ -285,7 +316,7 @@ pub fn layersHeight(scene: *Scene, width: f32) f32 {
             h += 34;
             if (!state.collapsed_shape) {
                 for (settings.entries) |entry| if (matchesTargetScalar(entry, state.selected)) {
-                    h += geometry.row_height;
+                    h += fields.fieldHeight(entry.target.scalar, scene);
                 };
             }
             // Rich HSV color section (only for layers that have colors)
@@ -295,7 +326,7 @@ pub fn layersHeight(scene: *Scene, width: f32) f32 {
                     for (colors, 0..) |entry, i| {
                         if (entry.element != layer) continue;
                         h += 36;
-                        if (state.expanded_color == i) h += expanded_color_h;
+                        if (state.expanded_color == i) h += colorExpandedHeight(entry, scene);
                     }
                 }
             }
@@ -305,7 +336,7 @@ pub fn layersHeight(scene: *Scene, width: f32) f32 {
 }
 
 /// Scoped hover highlight: only highlights the exact layer row or active layer controls,
-/// never when hovering global Post FX, Motion, Lua, Search, or empty panel space.
+/// never when hovering global Post FX, Motion, Signals, Lua, Search, or empty panel space.
 pub fn layersElementAt(scene: *const Scene, view: rl.Rectangle, scroll: f32, mouse: rl.Vector2, dragging: ?usize) ?Element {
     if (dragging) |id| {
         if (id >= fields.color_base and id < fields.color_base + colors.len * 3) {
@@ -334,10 +365,11 @@ pub fn layersElementAt(scene: *const Scene, view: rl.Rectangle, scroll: f32, mou
         var row_y = inspector_top + 28;
         for (settings.entries) |entry| {
             if (!matchesSearch(entry, query)) continue;
-            if (rl.CheckCollisionPointRec(mouse, ui.rect(view.x, row_y, view.width, geometry.row_height))) {
+            const rh = fields.fieldHeight(entry.target.scalar, scene);
+            if (rl.CheckCollisionPointRec(mouse, ui.rect(view.x, row_y, view.width, rh))) {
                 return settingElement(entry.name);
             }
-            row_y += geometry.row_height;
+            row_y += rh;
         }
         return null;
     }
@@ -352,7 +384,7 @@ pub fn layersElementAt(scene: *const Scene, view: rl.Rectangle, scroll: f32, mou
     body_y += 34;
     if (!state.collapsed_shape) {
         for (settings.entries) |entry| if (matchesTargetScalar(entry, state.selected)) {
-            body_y += geometry.row_height;
+            body_y += fields.fieldHeight(entry.target.scalar, scene);
         };
     }
     if (hasColors(layer)) {
@@ -361,7 +393,7 @@ pub fn layersElementAt(scene: *const Scene, view: rl.Rectangle, scroll: f32, mou
             for (colors, 0..) |entry, i| {
                 if (entry.element != layer) continue;
                 body_y += 36;
-                if (state.expanded_color == i) body_y += expanded_color_h;
+                if (state.expanded_color == i) body_y += colorExpandedHeight(entry, scene);
             }
         }
     }
@@ -446,10 +478,16 @@ pub fn drawLayers(scene: *Scene, view: rl.Rectangle, scroll: f32) void {
     ui.hline(view.x + 4, y + 4, view.width - 8, ui.divider);
     y += 10;
 
-    // Pipeline / global rows: Post FX and Audio & Motion
+    // Pipeline / global rows: Post FX, Audio & Motion, Signals (CHOP)
+    var route_buf: [32]u8 = undefined;
+    const sig_hint: [:0]const u8 = if (Modulation.matrix.len > 0)
+        std.mem.printSentinel(&route_buf, "{d} patched", .{Modulation.matrix.len}, 0) catch "patched"
+    else
+        "Live audio & LFOs";
     const globals = .{
-        .{ Target.post_fx, "Post FX", "Chroma, noise & alpha" },
-        .{ Target.motion, "Audio & motion", "Envelope, beat & smoothing" },
+        .{ Target.post_fx, "Post FX", "Chroma, noise & alpha", false },
+        .{ Target.motion, "Audio & motion", "Envelope, beat & smoothing", false },
+        .{ Target.signals, "Signals (CHOP)", sig_hint, Modulation.matrix.len > 0 },
     };
     inline for (globals) |item| {
         const bounds = ui.rect(view.x, y, view.width, stack_row_h);
@@ -460,18 +498,34 @@ pub fn drawLayers(scene: *Scene, view: rl.Rectangle, scroll: f32) void {
         ui.label(item[1], bounds.x + 10, bounds.y + 7, 13, ui.text);
         var hint_buf: [256]u8 = undefined;
         const name_w = ui.textWidth(item[1], 13) + 18;
-        if (bounds.width - name_w > 60) {
-            ui.label(ui.fitted(item[2], 11, bounds.width - name_w - 8, &hint_buf), bounds.x + name_w, bounds.y + 9, 11, ui.muted);
+        if (bounds.width - name_w > 54) {
+            ui.label(ui.fitted(item[2], 11, bounds.width - name_w - 8, &hint_buf), bounds.x + name_w, bounds.y + 9, 11, if (item[3]) ui.accent else ui.muted);
         }
         if (over) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
         if (ui.activate(bounds, item[1], visible)) {
             state.selected = item[0];
             state.search = @splat(0);
             fields.editing = null;
+            Modulation.patch_ui.expanded_target = null;
         }
         y += stack_row_step;
     }
     y += 12;
+
+    // Armed signal patching banner
+    if (Modulation.patch_ui.armed_channel) |armed| {
+        const banner = ui.rect(view.x + 2, y, view.width - 4, 28);
+        const vis = ui.overlapsView(view, y, 28);
+        ui.framed(banner, 4, ui.accent_soft, ui.accent);
+        var msg_buf: [96]u8 = undefined;
+        var fit_buf: [256]u8 = undefined;
+        const msg = std.mem.printSentinel(&msg_buf, "Patch {s}: click any ~ badge", .{armed.label()}, 0) catch "Patching";
+        ui.label(ui.fitted(msg, 11, banner.width - 62, &fit_buf), banner.x + 8, banner.y + 8, 11, ui.accent);
+        if (ui.ghostButton(ui.rect(banner.x + banner.width - 52, banner.y + 3, 48, 22), "Cancel", false, vis)) {
+            Modulation.patch_ui.armed_channel = null;
+        }
+        y += armed_banner_h;
+    }
 
     // Cross-layer parameter search
     textInput(view, y, &state.search, .search);
@@ -488,8 +542,7 @@ pub fn drawLayers(scene: *Scene, view: rl.Rectangle, scroll: f32) void {
             if (!matchesSearch(entry, query)) continue;
             var label_buf: [96]u8 = undefined;
             const hue = std.mem.endsWith(u8, entry.name, ".h") or std.mem.eql(u8, entry.name, "halo.hue");
-            fields.field(fields.inspector_base + i, friendlyName(entry, &label_buf, true), entry.target.scalar, .{ @floatCast(entry.min), @floatCast(entry.max) }, view, y, hue);
-            y += geometry.row_height;
+            y += fields.fieldWithMod(fields.inspector_base + i, friendlyName(entry, &label_buf, true), entry.target.scalar, .{ @floatCast(entry.min), @floatCast(entry.max) }, view, y, hue);
             count += 1;
         }
         if (count == 0) ui.label("No matching parameters.", view.x + 6, y + 4, 12, ui.muted);
@@ -501,6 +554,7 @@ pub fn drawLayers(scene: *Scene, view: rl.Rectangle, scroll: f32) void {
         .layer => |layer| layer.info().title,
         .post_fx => "Post FX",
         .motion => "Audio & motion",
+        .signals => "Signals (CHOP)",
         .lua => "Lua script",
     };
     const show_reset = state.selected != .lua;
@@ -522,6 +576,11 @@ pub fn drawLayers(scene: *Scene, view: rl.Rectangle, scroll: f32) void {
                     if (entry.visual() and std.mem.startsWith(u8, entry.name, "audio.") and !scene.owned[i]) entry.set(State.defaults[i]);
                 }
             },
+            .signals => {
+                Modulation.matrix.clear();
+                Signals.bus.resetConfig();
+                Modulation.patch_ui.reset();
+            },
             .lua => {},
         }
     }
@@ -531,12 +590,14 @@ pub fn drawLayers(scene: *Scene, view: rl.Rectangle, scroll: f32) void {
         .lua => {
             _ = ScriptPanel.drawInspector(scene, view, y);
         },
+        .signals => {
+            drawSignalsInspector(view, y);
+        },
         .post_fx => {
             for (settings.entries, 0..) |entry, i| {
                 if (!matchesTargetScalar(entry, .post_fx)) continue;
                 var label_buf: [96]u8 = undefined;
-                fields.field(fields.inspector_base + i, friendlyName(entry, &label_buf, false), entry.target.scalar, .{ @floatCast(entry.min), @floatCast(entry.max) }, view, y, false);
-                y += geometry.row_height;
+                y += fields.fieldWithMod(fields.inspector_base + i, friendlyName(entry, &label_buf, false), entry.target.scalar, .{ @floatCast(entry.min), @floatCast(entry.max) }, view, y, false);
             }
             ui.label("Background opacity resets to 1.0 on normal launch.", view.x + 6, y + 4, 11, ui.muted);
         },
@@ -544,8 +605,7 @@ pub fn drawLayers(scene: *Scene, view: rl.Rectangle, scroll: f32) void {
             for (settings.entries, 0..) |entry, i| {
                 if (!matchesTargetScalar(entry, .motion)) continue;
                 var label_buf: [96]u8 = undefined;
-                fields.field(fields.inspector_base + i, friendlyName(entry, &label_buf, false), entry.target.scalar, .{ @floatCast(entry.min), @floatCast(entry.max) }, view, y, false);
-                y += geometry.row_height;
+                y += fields.fieldWithMod(fields.inspector_base + i, friendlyName(entry, &label_buf, false), entry.target.scalar, .{ @floatCast(entry.min), @floatCast(entry.max) }, view, y, false);
             }
         },
         .layer => |layer| {
@@ -565,8 +625,7 @@ pub fn drawLayers(scene: *Scene, view: rl.Rectangle, scroll: f32) void {
                 for (settings.entries, 0..) |entry, i| {
                     if (!matchesTargetScalar(entry, state.selected)) continue;
                     var label_buf: [96]u8 = undefined;
-                    fields.field(fields.inspector_base + i, friendlyName(entry, &label_buf, false), entry.target.scalar, .{ @floatCast(entry.min), @floatCast(entry.max) }, view, y, false);
-                    y += geometry.row_height;
+                    y += fields.fieldWithMod(fields.inspector_base + i, friendlyName(entry, &label_buf, false), entry.target.scalar, .{ @floatCast(entry.min), @floatCast(entry.max) }, view, y, false);
                 }
             }
 
@@ -595,6 +654,148 @@ pub fn drawLayers(scene: *Scene, view: rl.Rectangle, scroll: f32) void {
     }
 }
 
+pub fn drawSparkline(bounds: rl.Rectangle, channel: Signals.Channel) void {
+    ui.framed(bounds, 3, ui.background, ui.divider);
+    const inner_x = bounds.x + 2;
+    const inner_y = bounds.y + 2;
+    const inner_w = @max(1, bounds.width - 4);
+    const inner_h = @max(1, bounds.height - 4);
+    const n = Signals.history_len;
+    const step = inner_w / @as(f32, @floatFromInt(n - 1));
+    var prev: rl.Vector2 = .{
+        .x = inner_x,
+        .y = inner_y + inner_h * (1.0 - Signals.bus.historyAt(channel, 0)),
+    };
+    for (1..n) |i| {
+        const next: rl.Vector2 = .{
+            .x = inner_x + @as(f32, @floatFromInt(i)) * step,
+            .y = inner_y + inner_h * (1.0 - Signals.bus.historyAt(channel, i)),
+        };
+        rl.DrawLineEx(prev, next, 1.4, ui.accent);
+        prev = next;
+    }
+}
+
+fn drawSignalsInspector(view: rl.Rectangle, start_y: f32) void {
+    var y = start_y;
+    ui.heading("Live channels", view.x + 4, y + 4, view.width - 8);
+    y += 28;
+    for (Signals.Channel.all) |ch| {
+        const vis = ui.overlapsView(view, y, 26);
+        if (vis) {
+            ui.label(ch.label(), view.x + 4, y + 6, 12, ui.secondary);
+            const scope_x = view.x + 56;
+            const patch_w: f32 = 46;
+            const val_w: f32 = 34;
+            const scope_w = @max(40, view.width - 56 - val_w - patch_w - 14);
+            drawSparkline(ui.rect(scope_x, y + 2, scope_w, 22), ch);
+            var val_buf: [16]u8 = undefined;
+            const val_str = std.mem.printSentinel(&val_buf, "{d:.2}", .{Signals.bus.value(ch)}, 0) catch "0.00";
+            ui.label(val_str, scope_x + scope_w + 6, y + 7, 11, ui.text);
+            const armed = Modulation.patch_ui.armed_channel == ch;
+            const patch_btn = ui.rect(view.x + view.width - patch_w, y + 1, patch_w, 24);
+            const btn_label: [:0]const u8 = if (armed) "Armed" else "Patch";
+            if (ui.buttonWithId(patch_btn, btn_label, 0x30000000 + @as(u64, @backingInt(ch)), armed, true)) {
+                Modulation.patch_ui.armed_channel = if (armed) null else ch;
+            }
+            ui.tooltip(patch_btn, "Arm this channel, then click any parameter ~ badge");
+        }
+        y += 30;
+    }
+
+    y += 14;
+    ui.heading("LFO generators", view.x + 4, y + 4, view.width - 8);
+    y += 28;
+    const defaults_sig: Signals.ConfigSnapshot = .{};
+    for (&Signals.bus.lfos, 0..) |*lfo, i| {
+        const vis = ui.overlapsView(view, y, 28);
+        var title_buf: [24]u8 = undefined;
+        const title = std.mem.printSentinel(&title_buf, "LFO {d} shape", .{i + 1}, 0) catch "LFO";
+        ui.label(title, view.x + 6, y + 7, 12, ui.secondary);
+        if (ui.buttonWithId(ui.rect(view.x + view.width - 84, y, 80, 26), lfo.config.shape.label(), 0x30000100 + @as(u64, i), false, vis)) {
+            lfo.config.shape = lfo.config.shape.next();
+        }
+        y += 34;
+        const def_rate = defaults_sig.lfos[i].rate_hz;
+        var rate_buf: [24]u8 = undefined;
+        const rate_label = std.mem.printSentinel(&rate_buf, "LFO {d} rate (Hz)", .{i + 1}, 0) catch "Rate";
+        if (fields.scalarRow(fields.signal_base + i * 2, rate_label, &lfo.config.rate_hz, .{ 0.05, 8.0 }, view, y, false, false, @abs(lfo.config.rate_hz - def_rate) > 1e-4)) {
+            lfo.config.rate_hz = def_rate;
+        }
+        y += geometry.row_height;
+    }
+
+    y += 10;
+    ui.heading("Band envelopes", view.x + 4, y + 4, view.width - 8);
+    y += 28;
+    for (&Signals.bus.envelopes, 0..) |*env, i| {
+        const vis = ui.overlapsView(view, y, 28);
+        var title_buf: [24]u8 = undefined;
+        const title = std.mem.printSentinel(&title_buf, "Env {d} source", .{i + 1}, 0) catch "Env";
+        ui.label(title, view.x + 6, y + 7, 12, ui.secondary);
+        if (ui.buttonWithId(ui.rect(view.x + view.width - 84, y, 80, 26), env.config.source.label(), 0x30000200 + @as(u64, i), false, vis)) {
+            env.config.source = env.config.source.next();
+        }
+        y += 34;
+        const def = defaults_sig.envelopes[i];
+        const base = fields.signal_base + 10 + i * 4;
+        if (fields.scalarRow(base + 0, "Gain", &env.config.gain, .{ 0.2, 6.0 }, view, y, false, false, @abs(env.config.gain - def.gain) > 1e-4)) env.config.gain = def.gain;
+        y += geometry.row_height;
+        if (fields.scalarRow(base + 1, "Attack (s)", &env.config.attack, .{ 0.005, 0.5 }, view, y, false, false, @abs(env.config.attack - def.attack) > 1e-4)) env.config.attack = def.attack;
+        y += geometry.row_height;
+        if (fields.scalarRow(base + 2, "Release (s)", &env.config.release, .{ 0.02, 1.5 }, view, y, false, false, @abs(env.config.release - def.release) > 1e-4)) env.config.release = def.release;
+        y += geometry.row_height;
+    }
+
+    y += 14;
+    ui.heading("Active patches", view.x + 4, y + 4, view.width - 8);
+    y += 28;
+    if (Modulation.matrix.len == 0) {
+        ui.label("No patches yet. Click Patch above or ~ on a slider.", view.x + 6, y + 4, 11, ui.muted);
+        return;
+    }
+    for (Modulation.matrix.slice(), 0..) |*route, i| {
+        const vis = ui.overlapsView(view, y, 50);
+        if (vis) {
+            const box = ui.rect(view.x + 2, y, view.width - 4, 48);
+            ui.framed(box, 4, ui.well, ui.divider);
+            const tag = ui.rect(box.x + 6, box.y + 5, 24, 16);
+            ui.framed(tag, 3, ui.accent_soft, ui.accent);
+            ui.centered(route.channel.shortTag(), tag, 9, ui.accent);
+            var target_buf: [96]u8 = undefined;
+            var fit_buf: [256]u8 = undefined;
+            const target_name = if (route.target < settings.entries.len)
+                friendlyName(settings.entries[route.target], &target_buf, true)
+            else
+                "Unknown";
+            ui.label(ui.fitted(target_name, 12, box.width - 64, &fit_buf), box.x + 36, box.y + 6, 12, ui.text);
+            if (ui.iconButton(ui.rect(box.x + box.width - 26, box.y + 2, 22, 22), .close, "Remove patch", false, true)) {
+                Modulation.matrix.removeAt(i);
+                break;
+            }
+            var pct_buf: [24]u8 = undefined;
+            const pct: i32 = @intFromFloat(@round(route.amount * 100));
+            const sign: []const u8 = if (pct > 0) "+" else "";
+            const pct_str = std.mem.printSentinel(&pct_buf, "{s}{d}%", .{ sign, pct }, 0) catch "0%";
+            ui.label(pct_str, box.x + 8, box.y + 28, 11, ui.accent);
+            const slider_x = box.x + 50;
+            const on_w: f32 = 28;
+            const inv_w: f32 = 28;
+            const slider_w = @max(32, box.width - 58 - on_w - inv_w - 12);
+            _ = fields.slider(fields.mod_amount_base + 1 + i, ui.rect(slider_x, box.y + 25, slider_w, 18), &route.amount, -1.0, 1.0, route.enabled, false);
+            route.amount = Modulation.Route.clampedAmount(route.amount);
+            const on_btn = ui.rect(slider_x + slider_w + 4, box.y + 24, on_w, 20);
+            if (ui.buttonWithId(on_btn, if (route.enabled) "On" else "Off", 0x30000400 + @as(u64, i), route.enabled, true)) {
+                route.enabled = !route.enabled;
+            }
+            ui.tooltip(on_btn, "Enable or bypass this patch");
+            const inv_btn = ui.rect(on_btn.x + on_w + 4, box.y + 24, inv_w, 20);
+            if (ui.buttonWithId(inv_btn, "Inv", 0x30000500 + @as(u64, i), route.invert, route.enabled)) route.invert = !route.invert;
+        }
+        y += 54;
+    }
+}
+
 fn drawLayerColors(scene: *Scene, layer: Element, view: rl.Rectangle, start_y: f32) f32 {
     var y = start_y;
     for (colors, 0..) |entry, i| {
@@ -617,8 +818,7 @@ fn drawLayerColors(scene: *Scene, layer: Element, view: rl.Rectangle, start_y: f
 
         const pointers = [_]*f32{ entry.h, entry.s, entry.v };
         for (pointers, [_][:0]const u8{ "Hue", "Saturation", "Brightness" }, 0..) |pointer, label, j| {
-            fields.field(fields.color_base + i * 3 + j, label, pointer, .{ 0, if (j == 0) 359 else 1 }, view, y, j == 0);
-            y += geometry.row_height;
+            y += fields.fieldWithMod(fields.color_base + i * 3 + j, label, pointer, .{ 0, if (j == 0) 359 else 1 }, view, y, j == 0);
         }
         ui.label("Swatches: click to apply, right-click to save", view.x + 4, y + 2, 11, ui.muted);
         const size = (view.width - 8 * 4) / 8;
@@ -640,7 +840,7 @@ fn drawLayerColors(scene: *Scene, layer: Element, view: rl.Rectangle, start_y: f
             }
         }
         if (state.color_notice.len > 0) ui.label(state.color_notice, view.x + 4, y + 50, 10, ui.muted);
-        y += 64;
+        y += expanded_color_base_h;
     }
     return y;
 }
@@ -876,10 +1076,15 @@ pub fn thumbnail(look: *const Presets.Preset, bounds: rl.Rectangle) void {
     }
 }
 
-test "layers hover highlights exact stack rows and ignores Post FX, Motion, and empty space" {
+test "layers hover highlights exact stack rows and ignores Post FX, Motion, Signals, and empty space" {
     const old_state = state;
-    defer state = old_state;
+    const old_patch = Modulation.patch_ui;
+    defer {
+        state = old_state;
+        Modulation.patch_ui = old_patch;
+    }
     state = .{};
+    Modulation.patch_ui.reset();
     const scene: Scene = .{};
     const view = ui.rect(10, 100, 300, 600);
 
@@ -888,15 +1093,16 @@ test "layers hover highlights exact stack rows and ignores Post FX, Motion, and 
     // Built-in layer rows start at view.y + 34.
     try std.testing.expectEqual(@as(?Element, .wave_lines), layersElementAt(&scene, view, 0, .{ .x = 50, .y = 140 }, null));
     try std.testing.expectEqual(@as(?Element, .wave_bars), layersElementAt(&scene, view, 0, .{ .x = 50, .y = 170 }, null));
-    // Post FX and Motion rows do not highlight a layer.
+    // Post FX, Motion, and Signals rows do not highlight a layer.
     const post_fx_y = 100 + 34 + @as(f32, @floatFromInt(Element.all.len)) * stack_row_step + 15;
     try std.testing.expectEqual(@as(?Element, null), layersElementAt(&scene, view, 0, .{ .x = 50, .y = post_fx_y }, null));
+    try std.testing.expectEqual(@as(?Element, null), layersElementAt(&scene, view, 0, .{ .x = 50, .y = post_fx_y + 2 * stack_row_step }, null));
 
-    // Selecting Post FX or Motion never highlights a layer while hovering the inspector.
-    state.selected = .post_fx;
-    try std.testing.expectEqual(@as(?Element, null), layersElementAt(&scene, view, 0, .{ .x = 50, .y = 480 }, null));
-    state.selected = .motion;
-    try std.testing.expectEqual(@as(?Element, null), layersElementAt(&scene, view, 0, .{ .x = 50, .y = 480 }, null));
+    // Selecting Post FX, Motion, or Signals never highlights a layer while hovering the inspector.
+    for ([_]Target{ .post_fx, .motion, .signals }) |target| {
+        state.selected = target;
+        try std.testing.expectEqual(@as(?Element, null), layersElementAt(&scene, view, 0, .{ .x = 50, .y = 500 }, null));
+    }
 
     // Dragging a color slider follows its owning layer even outside the panel.
     try std.testing.expectEqual(@as(?Element, .wave_lines), layersElementAt(&scene, view, 0, .{ .x = 900, .y = 600 }, fields.color_base));
@@ -915,12 +1121,6 @@ test "layers hover highlights exact stack rows and ignores Post FX, Motion, and 
     try std.testing.expectEqual(Target.lua, state.selected);
     syncSelection(&scene);
     try std.testing.expect(state.selected != .lua);
-
-    // Unmounted editing fields are cleared by fields.beginFrame/endFrame.
-    fields.editing = 5000;
-    fields.beginFrame();
-    fields.endFrame();
-    try std.testing.expectEqual(@as(?usize, null), fields.editing);
 
     // Bubble color FX scalars stay in Properties, while HSV components belong to Color & swatches.
     const color_scale = settings.entries[settings.find("bubble.color_scale").?];

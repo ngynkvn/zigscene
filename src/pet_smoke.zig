@@ -59,7 +59,7 @@ pub fn main() !void {
     config.Visualizer.Halo.radius = 200;
     gui.onTabChange(.layers);
     StudioPanel.selectLayer(.halo);
-    gui.workspace.scroll = 240;
+    gui.workspace.scroll = 270;
     click(&app, 100, 264, rl.MOUSE_BUTTON_RIGHT);
     try expect(!pet.compact(), "open controls with right-click");
     try expect(config.Visualizer.Halo.radius == 200, "opening must not reset an exposed control");

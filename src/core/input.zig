@@ -9,6 +9,7 @@ pub const rl = @import("../raylib.zig");
 pub const Config = @import("config.zig");
 pub const debug = @import("debug.zig");
 const Highlight = @import("../graphics/Highlight.zig");
+const Modulation = @import("../modular/Modulation.zig");
 const Tilt = @import("../graphics/visualizers/halo.zig").Tilt;
 
 pub const State = struct {
@@ -72,6 +73,9 @@ pub fn process(state: *State, audio: *AudioSession, script: *ScriptScene) void {
     const ui = @import("../gui/theme.zig");
     ui.typing = gui.editingValue();
     if (!gui.editingValue() and !pet.compact()) {
+        if (Modulation.patch_ui.armed_channel != null and rl.isKeyPressed(.ESCAPE)) {
+            Modulation.patch_ui.armed_channel = null;
+        }
         if (rl.isKeyPressed(.C)) state.camera.projection = switch (state.camera.projection) {
             rl.CAMERA_PERSPECTIVE => rl.CAMERA_ORTHOGRAPHIC,
             rl.CAMERA_ORTHOGRAPHIC => rl.CAMERA_PERSPECTIVE,

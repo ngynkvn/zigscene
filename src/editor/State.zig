@@ -2,6 +2,8 @@
 const std = @import("std");
 const settings = @import("../scripting/settings.zig");
 const Scene = @import("../scripting/Scene.zig");
+const Signals = @import("../modular/Signals.zig");
+const Modulation = @import("../modular/Modulation.zig");
 pub const Values = [settings.entries.len]f64;
 pub var defaults: Values = @splat(0);
 var initialized = false;
@@ -18,9 +20,16 @@ pub const Snapshot = struct {
     path: [4096]u8 = @splat(0),
     example: ?Scene.Example = null,
     scripted: bool = false,
+    modulations: Modulation.Snapshot = .{},
 
     pub fn capture(scene: *Scene) Snapshot {
-        var result: Snapshot = .{ .values = undefined, .path = scene.path_buffer, .example = scene.example, .scripted = scene.runtime != null };
+        var result: Snapshot = .{
+            .values = undefined,
+            .path = scene.path_buffer,
+            .example = scene.example,
+            .scripted = scene.runtime != null,
+            .modulations = Modulation.matrix.snapshot(&Signals.bus),
+        };
         for (settings.entries, &result.values, scene.owned, scene.previous) |entry, *value, owned, previous| value.* = if (owned) previous else entry.get();
         for (scene.params(), 0..) |param, i| {
             result.params[i] = param.value;
@@ -62,10 +71,12 @@ pub const Snapshot = struct {
                 break;
             }
         };
+        Modulation.matrix.applySnapshot(&Signals.bus, &self.modulations);
     }
 
     fn equal(a: Snapshot, b: Snapshot) bool {
         if (a.example != b.example or a.scripted != b.scripted or !std.mem.eql(u8, std.mem.sliceTo(&a.path, 0), std.mem.sliceTo(&b.path, 0))) return false;
+        if (!a.modulations.eql(b.modulations)) return false;
         for (settings.entries, a.values, b.values) |entry, x, y| if (entry.visual() and x != y) return false;
         return std.mem.eql(f32, &a.params, &b.params);
     }
@@ -151,6 +162,9 @@ pub fn resetAll(scene: *Scene) void {
     // Unload first so its saved baseline cannot overwrite the factory values.
     scene.unload();
     scene.auto_reload = true;
+    Modulation.matrix.clear();
+    Signals.bus.resetConfig();
+    Modulation.patch_ui.reset();
     for (settings.entries, defaults) |entry, value| entry.set(value);
     history.reset(scene);
 }
@@ -262,4 +276,31 @@ test "hard reset clears Lua overrides and history and persists factory defaults"
     for (settings.entries) |entry| entry.set(entry.min);
     preferences.decode(saved);
     for (settings.entries, defaults) |entry, value| try std.testing.expectEqual(value, entry.get());
+}
+
+test "undo and redo track modulation routes and signal configs" {
+    const old_mod = Modulation.matrix.snapshot(&Signals.bus);
+    defer Modulation.matrix.applySnapshot(&Signals.bus, &old_mod);
+    Modulation.matrix.clear();
+    Signals.bus.resetConfig();
+
+    var scene: Scene = .{};
+    defer scene.deinit();
+    var h: History = .{};
+    h.sync(&scene);
+
+    const radius = settings.find("halo.radius").?;
+    _ = Modulation.matrix.addOrUpdate(.bass, radius, 0.4, false);
+    Signals.bus.lfos[0].config.rate_hz = 2.5;
+    h.record(&scene);
+    try std.testing.expectEqual(@as(usize, 2), h.len);
+    try std.testing.expectEqual(@as(usize, 1), Modulation.matrix.len);
+
+    h.undo(&scene);
+    try std.testing.expectEqual(@as(usize, 0), Modulation.matrix.len);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), Signals.bus.lfos[0].config.rate_hz, 0.001);
+
+    h.redo(&scene);
+    try std.testing.expectEqual(@as(usize, 1), Modulation.matrix.len);
+    try std.testing.expectApproxEqAbs(@as(f32, 2.5), Signals.bus.lfos[0].config.rate_hz, 0.001);
 }

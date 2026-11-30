@@ -8,4 +8,5 @@ test {
     _ = @import("core/cli.zig");
     _ = @import("graphics/Motion.zig");
     _ = @import("gui/geometry.zig");
+    _ = @import("modular/Signals.zig");
 }
