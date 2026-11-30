@@ -83,6 +83,7 @@ pub const SetTargetFPS = rl.SetTargetFPS;
 pub const SetWindowPosition = rl.SetWindowPosition;
 pub const SetWindowOpacity = rl.SetWindowOpacity;
 pub const Shader = rl.Shader;
+pub const Texture2D = rl.Texture2D;
 pub const ToggleBorderlessWindowed = rl.ToggleBorderlessWindowed;
 pub const UnloadDroppedFiles = rl.UnloadDroppedFiles;
 pub const UnloadRenderTexture = rl.UnloadRenderTexture;

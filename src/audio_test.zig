@@ -9,4 +9,5 @@ test {
     _ = @import("graphics/Motion.zig");
     _ = @import("gui/geometry.zig");
     _ = @import("modular/Signals.zig");
+    _ = @import("graph/Graph.zig");
 }

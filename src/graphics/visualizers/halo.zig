@@ -61,6 +61,26 @@ pub const Tilt = struct {
 };
 
 pub const Halo = struct {
+    pub const Params = struct {
+        radius: f32 = 115,
+        depth: f32 = 45,
+        spin: f32 = 0.06,
+        hue: f32 = 185,
+        saturation: f32 = 0.45,
+        brightness: f32 = 0.85,
+
+        pub fn fromConfig() Params {
+            return .{
+                .radius = Config.radius,
+                .depth = Config.depth,
+                .spin = Config.spin,
+                .hue = Config.hue,
+                .saturation = Config.saturation,
+                .brightness = Config.brightness,
+            };
+        }
+    };
+
     const bands = 96;
     const first_fft_bin = 2;
     const fft_bins_per_band = 3;
@@ -72,8 +92,12 @@ pub const Halo = struct {
 
     /// `spectrum` holds normalized magnitudes (see `processor.spectrum`).
     pub fn update(self: *Halo, dt_seconds: f32, spectrum: []const f32) void {
+        self.updateWith(dt_seconds, spectrum, Config.spin);
+    }
+
+    pub fn updateWith(self: *Halo, dt_seconds: f32, spectrum: []const f32, spin: f32) void {
         const dt = std.math.clamp(dt_seconds, 0, max_frame_dt_seconds);
-        self.phase = @mod(self.phase + dt * Config.spin, std.math.tau);
+        self.phase = @mod(self.phase + dt * spin, std.math.tau);
         const attack = 1 - @exp(-dt / level_attack_seconds);
         const release = 1 - @exp(-dt / level_release_seconds);
         for (&self.levels, 0..) |*level, i| {
@@ -86,13 +110,17 @@ pub const Halo = struct {
     }
 
     pub fn render(self: *const Halo, frame: Frame) void {
+        self.renderWith(frame, Params.fromConfig());
+    }
+
+    pub fn renderWith(self: *const Halo, frame: Frame, params: Params) void {
         const center = frame.center;
         const energy = frame.energy;
         const pulse = frame.pulse;
         const focus = frame.focus;
         const tilt = frame.halo_tilt;
         // Shrink about the center so the whole ring fits a small viewport.
-        const extent = Config.radius + Config.depth + 65;
+        const extent = params.radius + params.depth + 65;
         const fit = @min(1, @min(frame.viewport.width(), frame.viewport.height()) / (extent * 2 + 24));
         rl.rl.rlPushMatrix();
         defer rl.rl.rlPopMatrix();
@@ -100,7 +128,7 @@ pub const Halo = struct {
         rl.rl.rlScalef(fit, fit, 1);
         rl.rlTranslatef(-center.x, -center.y, 0);
         const focal = 4 * extent;
-        const inner_radius = Config.radius + energy * 20 + pulse * 14;
+        const inner_radius = params.radius + energy * 20 + pulse * 14;
         const spoke_width: f32 = 1.5 + energy * 2 + (if (focus.selected(.halo)) @as(f32, 1.5) else 0);
         const ring_width: f32 = if (focus.selected(.halo)) 2 else 1;
         var first_tip: rl.Vector2 = undefined;
@@ -108,13 +136,13 @@ pub const Halo = struct {
         for (self.levels, 0..) |level, i| {
             const angle = self.phase + std.math.tau * @as(f32, @floatFromInt(i)) / bands;
             const direction = rl.Vector2{ .x = @cos(angle), .y = @sin(angle) };
-            const outer_radius = inner_radius + 8 + level * Config.depth + pulse * 28;
+            const outer_radius = inner_radius + 8 + level * params.depth + pulse * 28;
             const inner = tilt.project(center, direction, inner_radius, focal);
             const tip = tilt.project(center, direction, outer_radius, focal);
             const color = hsv(.{
-                .x = Config.hue + @sin(angle) * 12 + energy * 12,
-                .y = Config.saturation,
-                .z = Config.brightness * std.math.clamp(0.35 + level * 0.55 + pulse * 0.15, 0, 1),
+                .x = params.hue + @sin(angle) * 12 + energy * 12,
+                .y = params.saturation,
+                .z = params.brightness * std.math.clamp(0.35 + level * 0.55 + pulse * 0.15, 0, 1),
             }).into();
             rl.DrawLineEx(inner, tip, spoke_width, focus.tint(.halo, color));
             if (i == 0) {
@@ -124,7 +152,7 @@ pub const Halo = struct {
             }
             previous_tip = tip;
         }
-        rl.DrawLineEx(previous_tip, first_tip, ring_width, focus.tint(.halo, hsv(.{ .x = Config.hue, .y = Config.saturation, .z = Config.brightness * 0.55 }).into()));
+        rl.DrawLineEx(previous_tip, first_tip, ring_width, focus.tint(.halo, hsv(.{ .x = params.hue, .y = params.saturation, .z = params.brightness * 0.55 }).into()));
     }
 };
 

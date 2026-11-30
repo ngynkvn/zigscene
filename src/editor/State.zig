@@ -4,6 +4,7 @@ const settings = @import("../scripting/settings.zig");
 const Scene = @import("../scripting/Scene.zig");
 const Signals = @import("../modular/Signals.zig");
 const Modulation = @import("../modular/Modulation.zig");
+const GraphMod = @import("../graph/Graph.zig");
 pub const Values = [settings.entries.len]f64;
 pub var defaults: Values = @splat(0);
 var initialized = false;
@@ -21,6 +22,7 @@ pub const Snapshot = struct {
     example: ?Scene.Example = null,
     scripted: bool = false,
     modulations: Modulation.Snapshot = .{},
+    graph: GraphMod.Graph = GraphMod.Graph.defaultGraph(),
 
     pub fn capture(scene: *Scene) Snapshot {
         var result: Snapshot = .{
@@ -29,6 +31,7 @@ pub const Snapshot = struct {
             .example = scene.example,
             .scripted = scene.runtime != null,
             .modulations = Modulation.matrix.snapshot(&Signals.bus),
+            .graph = GraphMod.active,
         };
         for (settings.entries, &result.values, scene.owned, scene.previous) |entry, *value, owned, previous| value.* = if (owned) previous else entry.get();
         for (scene.params(), 0..) |param, i| {
@@ -72,11 +75,13 @@ pub const Snapshot = struct {
             }
         };
         Modulation.matrix.applySnapshot(&Signals.bus, &self.modulations);
+        GraphMod.active = self.graph;
     }
 
     fn equal(a: Snapshot, b: Snapshot) bool {
         if (a.example != b.example or a.scripted != b.scripted or !std.mem.eql(u8, std.mem.sliceTo(&a.path, 0), std.mem.sliceTo(&b.path, 0))) return false;
         if (!a.modulations.eql(b.modulations)) return false;
+        if (!a.graph.eql(&b.graph)) return false;
         for (settings.entries, a.values, b.values) |entry, x, y| if (entry.visual() and x != y) return false;
         return std.mem.eql(f32, &a.params, &b.params);
     }
@@ -165,6 +170,7 @@ pub fn resetAll(scene: *Scene) void {
     Modulation.matrix.clear();
     Signals.bus.resetConfig();
     Modulation.patch_ui.reset();
+    GraphMod.active = GraphMod.Graph.defaultGraph();
     for (settings.entries, defaults) |entry, value| entry.set(value);
     history.reset(scene);
 }
@@ -303,4 +309,39 @@ test "undo and redo track modulation routes and signal configs" {
     h.redo(&scene);
     try std.testing.expectEqual(@as(usize, 1), Modulation.matrix.len);
     try std.testing.expectApproxEqAbs(@as(f32, 2.5), Signals.bus.lfos[0].config.rate_hz, 0.001);
+}
+
+test "undo and redo track modular TOP graph edits and starter patches" {
+    const old_graph = GraphMod.active;
+    defer GraphMod.active = old_graph;
+    GraphMod.active = GraphMod.Graph.defaultGraph();
+
+    var scene: Scene = .{};
+    defer scene.deinit();
+    var h: History = .{};
+    h.sync(&scene);
+
+    GraphMod.active = GraphMod.Graph.starterPatch(.neon_club);
+    const patch_nodes = GraphMod.active.node_count;
+    try std.testing.expect(patch_nodes > GraphMod.Graph.defaultGraph().node_count);
+    h.record(&scene);
+    try std.testing.expectEqual(@as(usize, 2), h.len);
+
+    const glow_id = GraphMod.active.addNode(.fx_glow, 420, 120).?;
+    GraphMod.active.nodePtr(glow_id).?.bypass = true;
+    GraphMod.active.display_node = glow_id;
+    h.record(&scene);
+    try std.testing.expectEqual(@as(usize, 3), h.len);
+
+    h.undo(&scene);
+    try std.testing.expectEqual(patch_nodes, GraphMod.active.node_count);
+    try std.testing.expectEqual(@as(?u16, null), GraphMod.active.display_node);
+
+    h.undo(&scene);
+    try std.testing.expect(GraphMod.active.eql(&GraphMod.Graph.defaultGraph()));
+
+    h.redo(&scene);
+    h.redo(&scene);
+    try std.testing.expectEqual(glow_id, GraphMod.active.display_node.?);
+    try std.testing.expect(GraphMod.active.nodePtr(glow_id).?.bypass);
 }

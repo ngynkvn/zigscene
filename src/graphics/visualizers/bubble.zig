@@ -12,20 +12,50 @@ comptime {
 
 pub const Bubble = struct {
     const Config = @import("../../core/config.zig").Visualizer.Bubble;
+    const Vector3 = @import("../../ext/vector.zig").Vector3;
+
+    pub const Params = struct {
+        ring_radius: f32 = 3.25,
+        sphere_radius: f32 = 3,
+        height_ring: f32 = 0.1,
+        effect: f32 = 0.5,
+        color_scale: f32 = 45,
+        bubble_color_scale: f32 = 40,
+        color1: Vector3 = .{ .x = 195, .y = 0.5, .z = 1 },
+        color2: Vector3 = .{ .x = 117, .y = 1, .z = 1 },
+
+        pub fn fromConfig() Params {
+            return .{
+                .ring_radius = Config.ring_radius,
+                .sphere_radius = Config.sphere_radius,
+                .height_ring = Config.height_ring,
+                .effect = Config.effect,
+                .color_scale = Config.color_scale,
+                .bubble_color_scale = Config.bubble_color_scale,
+                .color1 = Config.color1,
+                .color2 = Config.color2,
+            };
+        }
+    };
+
     pub fn render(frame: Frame) void {
+        renderWith(frame, Params.fromConfig());
+    }
+
+    pub fn renderWith(frame: Frame, params: Params) void {
         const t = frame.time;
         const energy = frame.energy;
         const pulse = frame.pulse;
         const focus = frame.focus;
         const samples = frame.samples;
-        var color1 = Config.color1;
-        const color2 = Config.color2;
-        const r_ring: f32 = Config.ring_radius;
-        const r_sphere: f32 = Config.sphere_radius;
-        const height_ring: f32 = Config.height_ring;
-        const effect: f32 = Config.effect;
-        const color_scale: f32 = Config.color_scale;
-        const bubble_color_scale: f32 = Config.bubble_color_scale;
+        var color1 = params.color1;
+        const color2 = params.color2;
+        const r_ring: f32 = params.ring_radius;
+        const r_sphere: f32 = params.sphere_radius;
+        const height_ring: f32 = params.height_ring;
+        const effect: f32 = params.effect;
+        const color_scale: f32 = params.color_scale;
+        const bubble_color_scale: f32 = params.bubble_color_scale;
         frame.viewport.begin3D(frame.camera);
         defer frame.viewport.end3D();
         rl.rlRotatef(frame.rotation, 0, 1, 0);

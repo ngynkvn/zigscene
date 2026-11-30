@@ -13,6 +13,7 @@ const Looks = @import("../editor/Looks.zig");
 const Scene = @import("../scripting/Scene.zig");
 const Signals = @import("../modular/Signals.zig");
 const Modulation = @import("../modular/Modulation.zig");
+const GraphMod = @import("../graph/Graph.zig");
 const ScriptPanel = @import("ScriptPanel.zig");
 const Highlight = @import("../graphics/Highlight.zig");
 const Element = Highlight.Element;
@@ -848,7 +849,8 @@ fn drawLayerColors(scene: *Scene, layer: Element, view: rl.Rectangle, start_y: f
 // --- Unified Looks, Lua Scenes & Live Cues ---
 
 pub fn looksHeight(scene: *const Scene, width: f32) f32 {
-    return 540 + ScriptPanel.loaderHeight(scene, width) + @as(f32, @floatFromInt(Presets.store.len)) * 76;
+    const patches_h: f32 = 34 + @as(f32, @floatFromInt(GraphMod.PatchKind.all.len)) * 42 + 12;
+    return 540 + patches_h + ScriptPanel.loaderHeight(scene, width) + @as(f32, @floatFromInt(Presets.store.len)) * 76;
 }
 
 fn drawCues(view: rl.Rectangle, y: f32) void {
@@ -909,6 +911,27 @@ pub fn drawLooks(scene: *Scene, view: rl.Rectangle, scroll: f32) void {
             Element.solo = null;
         }
         y += 76;
+    }
+
+    y += 12;
+    ui.heading("Modular TOP patches", view.x + 4, y, view.width - 8);
+    y += 26;
+    inline for (GraphMod.PatchKind.all) |patch| {
+        const row = ui.rect(view.x, y, view.width, 38);
+        const shown = ui.overlapsView(view, y, 38);
+        const over = shown and ui.hovered(row);
+        ui.rowFill(row, false, over);
+        ui.label(patch.name(), row.x + 10, row.y + 4, 13, ui.text);
+        var desc_buf: [256]u8 = undefined;
+        ui.label(ui.fitted(patch.summary(), 11, row.width - 20, &desc_buf), row.x + 10, row.y + 21, 11, ui.muted);
+        if (over) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
+        if (ui.activate(row, patch.name(), shown)) {
+            GraphMod.active = GraphMod.Graph.starterPatch(patch);
+            state.selected_preset = null;
+            Element.solo = null;
+            state.notice = "Loaded modular TOP patch. Undo restores previous.";
+        }
+        y += 42;
     }
 
     y += 12;

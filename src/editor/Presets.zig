@@ -6,6 +6,7 @@ const State = @import("State.zig");
 const Scene = @import("../scripting/Scene.zig");
 const Signals = @import("../modular/Signals.zig");
 const Modulation = @import("../modular/Modulation.zig");
+const GraphMod = @import("../graph/Graph.zig");
 const allocator = @import("../core/memory.zig").allocator;
 pub const capacity = 24;
 pub const cue_count = 4;
@@ -13,6 +14,23 @@ const Pair = struct { name: []const u8, value: f64 };
 const ModRecord = struct { channel: []const u8, target: []const u8, amount: f64, invert: bool = false, enabled: bool = true };
 const LfoRecord = struct { shape: Signals.LfoShape = .sine, rate_hz: f64 = 0.5 };
 const EnvRecord = struct { source: Signals.EnvelopeSource = .bass, gain: f64 = 1.6, attack: f64 = 0.02, release: f64 = 0.22 };
+const NodeRecord = struct {
+    id: u16,
+    kind: []const u8,
+    x: f64 = 0,
+    y: f64 = 0,
+    params: []const f64 = &.{},
+    bypass: bool = false,
+    sync_host: bool = false,
+};
+const WireRecord = struct { src: u16, dst: u16, slot: u8 = 0 };
+const GraphModRecord = struct { src: u16, dst: u16, param: u8, amount: f64, invert: bool = false, enabled: bool = true };
+const GraphRecord = struct {
+    nodes: []const NodeRecord = &.{},
+    wires: []const WireRecord = &.{},
+    param_mods: []const GraphModRecord = &.{},
+    display_node: ?u16 = null,
+};
 const Record = struct {
     name: []const u8,
     scene: []const u8 = "",
@@ -22,9 +40,10 @@ const Record = struct {
     modulations: []const ModRecord = &.{},
     lfos: ?[2]LfoRecord = null,
     envelopes: ?[2]EnvRecord = null,
+    graph: ?GraphRecord = null,
 };
 const Document = struct {
-    version: u32 = 1,
+    version: u32 = 2,
     presets: []const Record,
     swatches: [8][3]f32 = initial_swatches,
     cues: [cue_count]?[]const u8 = @splat(null),
@@ -40,6 +59,7 @@ pub const Preset = struct {
     param_values: [16]f32 = @splat(0),
     param_count: usize = 0,
     modulations: Modulation.Snapshot = .{},
+    graph: GraphMod.Graph = GraphMod.Graph.defaultGraph(),
 
     pub fn name(self: *const Preset) [:0]const u8 {
         return std.mem.span(@as([*:0]const u8, @ptrCast(&self.name_buffer)));
@@ -52,7 +72,7 @@ pub const Preset = struct {
         const label = std.mem.trim(u8, name_text, " \t\r\n");
         if (label.len == 0 or label.len >= 64 or std.mem.indexOfScalar(u8, label, 0) != null) return error.InvalidName;
         const snap = State.Snapshot.capture(scene);
-        var result: Preset = .{ .values = snap.values, .example = scene.example, .modulations = snap.modulations };
+        var result: Preset = .{ .values = snap.values, .example = scene.example, .modulations = snap.modulations, .graph = snap.graph };
         @memcpy(result.name_buffer[0..label.len], label);
         if (scene.path().len > 0) {
             if (builtin.os.tag == .emscripten) return error.SceneUnavailable;
@@ -75,6 +95,7 @@ pub const Preset = struct {
         const original = settings.snapshot();
         const original_previous = scene.previous;
         const original_modulations = Modulation.matrix.snapshot(&Signals.bus);
+        const original_graph = GraphMod.active;
         // Setup must see the saved baseline too, not the outgoing look.
         for (settings.entries, self.values, 0..) |entry, value, i| {
             if (!entry.visual()) continue;
@@ -84,6 +105,7 @@ pub const Preset = struct {
             for (settings.entries, original) |entry, value| entry.set(value.value);
             scene.previous = original_previous;
             Modulation.matrix.applySnapshot(&Signals.bus, &original_modulations);
+            GraphMod.active = original_graph;
         }
         // The scene loader retains its VM on compile/read failure. Retain its
         // reference as well so a failed preset cannot change future reloads.
@@ -113,6 +135,7 @@ pub const Preset = struct {
             }
         }
         Modulation.matrix.applySnapshot(&Signals.bus, &self.modulations);
+        GraphMod.active = self.graph;
         State.history.revision = scene.revision;
         State.history.record(scene);
     }
@@ -197,6 +220,39 @@ pub const Store = struct {
                     .{ .source = item.modulations.signals.envelopes[1].source, .gain = item.modulations.signals.envelopes[1].gain, .attack = item.modulations.signals.envelopes[1].attack, .release = item.modulations.signals.envelopes[1].release },
                 };
             }
+            const default_graph = GraphMod.Graph.defaultGraph();
+            var graph_rec: ?GraphRecord = null;
+            if (!item.graph.eql(&default_graph)) {
+                const nodes = try scratch.alloc(NodeRecord, item.graph.node_count);
+                for (item.graph.nodes[0..item.graph.node_count], 0..) |node, ni| {
+                    const pcount = node.kind.paramDefs().len;
+                    const pvals = try scratch.alloc(f64, pcount);
+                    for (0..pcount) |pi| pvals[pi] = node.params[pi];
+                    nodes[ni] = .{
+                        .id = node.id,
+                        .kind = node.kind.id(),
+                        .x = node.x,
+                        .y = node.y,
+                        .params = pvals,
+                        .bypass = node.bypass,
+                        .sync_host = node.sync_host,
+                    };
+                }
+                const wires = try scratch.alloc(WireRecord, item.graph.wire_count);
+                for (item.graph.wires[0..item.graph.wire_count], 0..) |w, wi| {
+                    wires[wi] = .{ .src = w.src_node, .dst = w.dst_node, .slot = w.dst_slot };
+                }
+                const gmods = try scratch.alloc(GraphModRecord, item.graph.param_mod_count);
+                for (item.graph.param_mods[0..item.graph.param_mod_count], 0..) |m, mi| {
+                    gmods[mi] = .{ .src = m.src_node, .dst = m.dst_node, .param = m.param_index, .amount = m.amount, .invert = m.invert, .enabled = m.enabled };
+                }
+                graph_rec = .{
+                    .nodes = nodes,
+                    .wires = wires,
+                    .param_mods = gmods,
+                    .display_node = item.graph.display_node,
+                };
+            }
             records[index] = .{
                 .name = item.name(),
                 .scene = item.path(),
@@ -206,6 +262,7 @@ pub const Store = struct {
                 .modulations = mods[0..valid_mods],
                 .lfos = lfos,
                 .envelopes = envs,
+                .graph = graph_rec,
             };
         }
         var doc: Document = .{ .presets = records, .swatches = self.swatches };
@@ -219,8 +276,10 @@ pub const Store = struct {
         const parsed = try std.json.parseFromSlice(Document, allocator, source, .{ .ignore_unknown_fields = true });
         defer parsed.deinit();
         const doc = parsed.value;
-        if (doc.version != 1 or doc.presets.len > capacity) return error.InvalidLibrary;
-        var next: Store = .{};
+        if ((doc.version != 1 and doc.version != 2) or doc.presets.len > capacity) return error.InvalidLibrary;
+        const next = try allocator.create(Store);
+        defer allocator.destroy(next);
+        next.* = .{};
         for (doc.presets) |record| {
             if (record.name.len == 0 or record.name.len >= 64 or record.scene.len >= 4096 or record.params.len > 16 or record.modulations.len > Modulation.max_routes or
                 std.mem.indexOfScalar(u8, record.name, 0) != null or std.mem.indexOfScalar(u8, record.scene, 0) != null) return error.InvalidLibrary;
@@ -282,6 +341,55 @@ pub const Store = struct {
                     }).clamped();
                 }
             }
+            if (record.graph) |grec| {
+                if (grec.nodes.len > GraphMod.max_nodes or grec.wires.len > GraphMod.max_wires or grec.param_mods.len > GraphMod.max_param_mods) {
+                    return error.InvalidLibrary;
+                }
+                var g: GraphMod.Graph = .{};
+                var max_id: u16 = 0;
+                for (grec.nodes) |nr| {
+                    if (nr.id == 0 or !std.math.isFinite(nr.x) or !std.math.isFinite(nr.y)) return error.InvalidLibrary;
+                    const kind = GraphMod.NodeKind.fromId(nr.kind) orelse return error.InvalidLibrary;
+                    if (g.findById(nr.id) != null) return error.InvalidLibrary;
+                    if (kind == .output and g.outputNodeIndex() != null) return error.InvalidLibrary;
+                    var node = GraphMod.Node.init(nr.id, kind, @floatCast(nr.x), @floatCast(nr.y));
+                    node.bypass = nr.bypass;
+                    node.sync_host = nr.sync_host;
+                    const defs = kind.paramDefs();
+                    const pcount = @min(nr.params.len, defs.len);
+                    for (0..pcount) |pi| {
+                        if (!std.math.isFinite(nr.params[pi])) return error.InvalidLibrary;
+                        node.params[pi] = @floatCast(nr.params[pi]);
+                    }
+                    node.clampParams();
+                    g.nodes[g.node_count] = node;
+                    g.node_count += 1;
+                    if (nr.id > max_id) max_id = nr.id;
+                }
+                g.next_id = max_id +% 1;
+                if (g.next_id == 0) g.next_id = 1;
+                for (grec.wires) |wr| {
+                    if (g.inputSource(wr.dst, wr.slot) != null or !g.connect(wr.src, wr.dst, wr.slot)) return error.InvalidLibrary;
+                }
+                for (grec.param_mods) |mr| {
+                    if (!std.math.isFinite(mr.amount)) return error.InvalidLibrary;
+                    if (g.connectParamMod(mr.src, mr.dst, mr.param, @floatCast(mr.amount), mr.invert)) {
+                        for (g.param_mods[0..g.param_mod_count]) |*pm| {
+                            if (pm.src_node == mr.src and pm.dst_node == mr.dst and pm.param_index == mr.param) {
+                                pm.enabled = mr.enabled;
+                                break;
+                            }
+                        }
+                    } else return error.InvalidLibrary;
+                }
+                if (grec.display_node) |disp| {
+                    const idx = g.findById(disp) orelse return error.InvalidLibrary;
+                    if (g.nodes[idx].kind.outputType() != .texture) return error.InvalidLibrary;
+                    g.display_node = disp;
+                }
+                if (g.outputNodeIndex() == null) return error.InvalidLibrary;
+                item.graph = g;
+            }
             _ = try next.put(item, false);
         }
         for (doc.swatches) |color| for (color, 0..) |value, i| {
@@ -291,7 +399,7 @@ pub const Store = struct {
         for (doc.cues, &next.cues) |label, *cue| {
             if (label) |name| cue.* = next.find(name);
         }
-        self.* = next;
+        self.* = next.*;
     }
 };
 pub var store: Store = .{};
@@ -629,4 +737,53 @@ test "presets serialize modulation routes and signal configs and roll back on fa
     @memcpy(broken.path_buffer[0..missing.len], missing);
     try std.testing.expectError(error.SceneUnavailable, broken.apply(&scene));
     try std.testing.expectEqual(@as(usize, 1), Modulation.matrix.len);
+}
+
+test "presets serialize modular TOP graphs, stay v1 compatible, and roll back on failure" {
+    const before = settings.snapshot();
+    const old_graph = GraphMod.active;
+    defer {
+        for (settings.entries, before) |entry, old| entry.set(old.value);
+        GraphMod.active = old_graph;
+    }
+    State.initDefaults();
+
+    var custom = GraphMod.Graph.starterPatch(.kaleido_ink);
+    const lfo = custom.addNode(.sig_lfo, -120, 40).?;
+    custom.nodePtr(lfo).?.params[1] = 1.75;
+    const glow = custom.addNode(.fx_glow, 480, 140).?;
+    custom.nodePtr(glow).?.bypass = true;
+    custom.nodePtr(glow).?.params[1] = 1.9;
+    try std.testing.expect(custom.connectParamMod(lfo, glow, 1, -0.35, true));
+    custom.display_node = glow;
+    GraphMod.active = custom;
+
+    var scene: Scene = .{};
+    defer scene.deinit();
+    var library: Store = .{};
+    _ = try library.put(try Preset.capture(&scene, "Kaleido Rig"), false);
+    const json = try library.encode(std.testing.allocator);
+    defer std.testing.allocator.free(json);
+
+    GraphMod.active = GraphMod.Graph.defaultGraph();
+    var restored: Store = .{};
+    try restored.decode(json);
+    try restored.items[0].apply(&scene);
+    try std.testing.expect(GraphMod.active.eql(&custom));
+    try std.testing.expectEqual(glow, GraphMod.active.display_node.?);
+    try std.testing.expect(GraphMod.active.nodePtr(glow).?.bypass);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.9), GraphMod.active.nodePtr(glow).?.params[1], 0.001);
+
+    // v1 presets without a "graph" key decode cleanly to the default graph.
+    var legacy: Store = .{};
+    try legacy.decode("{\"version\":1,\"presets\":[{\"name\":\"Legacy\",\"values\":[]}]}");
+    try std.testing.expect(legacy.items[0].graph.eql(&GraphMod.Graph.defaultGraph()));
+
+    // A preset with a missing Lua file must roll back GraphMod.active too.
+    var broken = restored.items[0];
+    broken.graph = GraphMod.Graph.defaultGraph();
+    const missing = ".zig-cache/missing-graph-scene.lua";
+    @memcpy(broken.path_buffer[0..missing.len], missing);
+    try std.testing.expectError(error.SceneUnavailable, broken.apply(&scene));
+    try std.testing.expect(GraphMod.active.eql(&custom));
 }

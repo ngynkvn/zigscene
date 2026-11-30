@@ -8,12 +8,32 @@ comptime {
 }
 
 pub const FFTSpectrum = struct {
+    pub const Params = struct {
+        color1: @import("../../ext/vector.zig").Vector3 = .{ .x = 185, .y = 0.35, .z = 0.85 },
+        color2: @import("../../ext/vector.zig").Vector3 = .{ .x = 210, .y = 0.55, .z = 0.4 },
+        gain: f32 = 3.0,
+        height: f32 = 90,
+
+        pub fn fromConfig() Params {
+            return .{
+                .color1 = Config.color1,
+                .color2 = Config.color2,
+                .gain = Config.gain,
+                .height = Config.height,
+            };
+        }
+    };
+
     const column_spacing: f32 = 4;
     /// Lowest plotted bin; bin 0 is the DC offset, not a frequency.
     const first_bin: f32 = 1;
 
     /// Log-frequency analyzer across the viewport, standing on the floor.
     pub fn render(frame: Frame) void {
+        renderWith(frame, Params.fromConfig());
+    }
+
+    pub fn renderWith(frame: Frame, params: Params) void {
         const bins = frame.spectrum;
         if (bins.len < 2) return;
         const floor = frame.floor();
@@ -22,12 +42,12 @@ pub const FFTSpectrum = struct {
         const columns: usize = @intFromFloat(@max(1, width / column_spacing));
         const bar_width = @max(1, width / @as(f32, @floatFromInt(columns)) - 1);
         const hsv = @import("../../ext/color.zig").Color.hsv.vec3;
-        const tips = focus.tint(.spectrum, hsv(Config.color1).into());
-        const body = focus.tint(.spectrum, hsv(Config.color2).into());
+        const tips = focus.tint(.spectrum, hsv(params.color1).into());
+        const body = focus.tint(.spectrum, hsv(params.color2).into());
         for (0..columns) |column| {
             const x = @as(f32, @floatFromInt(column)) * width / @as(f32, @floatFromInt(columns));
-            const raw = @sqrt(@max(0, columnMagnitude(bins, column, columns))) * Config.gain;
-            const y = Config.height * (raw / (1 + raw));
+            const raw = @sqrt(@max(0, columnMagnitude(bins, column, columns))) * params.gain;
+            const y = params.height * (raw / (1 + raw));
             const py = floor - y - 5;
             rl.DrawRectangleRec(.{ .x = x, .y = py, .width = bar_width, .height = 2 }, tips);
             rl.DrawRectangleRec(.{ .x = x, .y = py + 12, .width = bar_width, .height = @max(0, y - 7) }, body);

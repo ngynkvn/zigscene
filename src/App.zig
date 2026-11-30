@@ -20,6 +20,9 @@ const Highlight = graphics.Highlight;
 const Motion = @import("graphics/Motion.zig");
 const Signals = @import("modular/Signals.zig");
 const Modulation = @import("modular/Modulation.zig");
+const GraphMod = @import("graph/Graph.zig");
+const GraphEval = @import("graph/Eval.zig");
+const TexturePool = @import("graph/TexturePool.zig");
 const ScriptScene = @import("scripting/Scene.zig");
 const Viewport = graphics.Viewport;
 /// Time constant for the scene sliding clear of the side panel.
@@ -36,6 +39,8 @@ elapsed: f32 = 0,
 scene_left: f32 = 0,
 motion: Motion = .{},
 layers: graphics.Builtin = .{},
+graph_eval: GraphEval = .{},
+tex_pool: TexturePool = .{},
 applied_window_opacity: f32 = -1,
 applied_fps_limit: i32 = -1,
 applied_always_on_top: ?bool = null,
@@ -60,6 +65,7 @@ pub fn destroy(self: *App) void {
     self.script.deinit();
     @import("core/preferences.zig").save(self.preferences_path);
     self.audio.shutdown();
+    self.tex_pool.deinit();
     self.renderer.deinit();
     gui.deinit();
     init.shutdown();
@@ -113,13 +119,22 @@ pub fn frame(self: *App) void {
         .energy = self.motion.energy,
         .pulse = self.motion.pulse,
     });
+    self.graph_eval.stepSignals(&GraphMod.active, &Signals.bus, dt);
     const viewport = self.updateViewport(dt);
     const mouse = rl.GetMousePosition();
     const scene_only = pet.compact() or self.performance.active;
     const accepts_pointer = !scene_only and !gui.pointerOverUi();
+    const canvas_w: f32 = if (scene_only)
+        @floatFromInt(@max(1, width))
+    else
+        @max(1, @round(gui.sceneBounds().width * ui.scale_factor));
+    const canvas_h: f32 = if (scene_only)
+        @floatFromInt(@max(1, height))
+    else
+        @max(1, @round(gui.sceneBounds().height * ui.scale_factor));
     self.script.update(.{
-        .width = viewport.width(),
-        .height = viewport.height(),
+        .width = canvas_w,
+        .height = canvas_h,
         .time = self.elapsed,
         .dt = dt,
         .rms = processor.rms_energy,
@@ -136,8 +151,8 @@ pub fn frame(self: *App) void {
         .sample_count = processor.curr_buffer.len,
         .spectrum = processor.spectrum.ptr,
         .spectrum_count = processor.spectrum.len,
-        .mouse_x = if (self.performance.active) viewport.width() / 2 else mouse.x - viewport.left,
-        .mouse_y = if (self.performance.active) viewport.height() / 2 else mouse.y - viewport.top,
+        .mouse_x = if (self.performance.active) viewport.width() / 2 else mouse.x - @round(viewport.left + (viewport.width() - canvas_w) * 0.5),
+        .mouse_y = if (self.performance.active) viewport.height() / 2 else mouse.y - @round(viewport.top + (viewport.height() - canvas_h) * 0.5),
         .wheel = if (accepts_pointer) rl.GetMouseWheelMoveV().y else 0,
         .mouse_down = @intFromBool(accepts_pointer and rl.IsMouseButtonDown(rl.rl.MOUSE_BUTTON_LEFT)),
     });
@@ -165,9 +180,24 @@ pub fn frame(self: *App) void {
     const render_context = tracy.traceNamed(@src(), "Render");
     defer render_context.end();
     const audio_end = rl.rl.GetTime();
-    self.renderScene(scene);
+    const bg_alpha: f32 = if (self.performance.active) 1 else if (pet.compact()) 0 else std.math.clamp(Config.Shader.alpha_factor, 0, 1);
+    var graph_scene = scene;
+    graph_scene.viewport = .{ .target_width = canvas_w, .target_height = canvas_h };
+    graph_scene.center = graph_scene.viewport.center();
+    const output_tex = self.graph_eval.render(&GraphMod.active, .{
+        .dt = dt,
+        .time = self.elapsed,
+        .frame = graph_scene,
+        .builtin = &self.layers,
+        .script = &self.script,
+        .motion = self.motion,
+        .renderer = &self.renderer,
+        .pool = &self.tex_pool,
+        .pet_compact = pet.compact(),
+        .background_alpha = bg_alpha,
+    });
     const scene_end = rl.rl.GetTime();
-    const ui_end = self.renderWindow(dt, viewport, scene.focus, &mod_guard);
+    const ui_end = self.renderWindow(viewport, output_tex, bg_alpha, &mod_guard);
     debug.record(.{ .audio = audio_end - frame_start, .scene = scene_end - audio_end, .ui = ui_end - scene_end, .present = rl.rl.GetTime() - ui_end });
     self.applyWindowOpacity();
     self.applyFpsLimit();
@@ -261,44 +291,38 @@ fn updateViewport(self: *App, dt: f32) Viewport {
     };
 }
 
-fn renderScene(self: *App, scene: graphics.Frame) void {
-    const viewport = scene.viewport;
-    rl.BeginTextureMode(self.renderer.scene_texture);
-    defer rl.EndTextureMode();
-    rl.ClearBackground(.{});
-    rl.rl.BeginScissorMode(@intFromFloat(viewport.left), @intFromFloat(viewport.top), @intFromFloat(viewport.width()), @intFromFloat(viewport.height()));
-    defer rl.rl.EndScissorMode();
-    viewport.begin();
-    defer viewport.end();
-    if (self.script.usesBuiltin()) self.layers.render(scene);
-    self.script.render(scene.camera, viewport);
-}
-
-fn renderWindow(self: *App, dt: f32, viewport: Viewport, focus: Highlight, mod_guard: *Modulation.FrameGuard) f64 {
+fn renderWindow(self: *App, viewport: Viewport, output_tex: ?rl.rl.Texture2D, alpha: f32, mod_guard: *Modulation.FrameGuard) f64 {
     rl.BeginDrawing();
     var background = ui.background;
-    const alpha = if (self.performance.active) 1 else if (pet.compact()) 0 else std.math.clamp(Config.Shader.alpha_factor, 0, 1);
     background.a = @intFromFloat(@round(alpha * 255));
+    inline for (.{ "r", "g", "b" }) |channel| {
+        @field(background, channel) = @intFromFloat(@round(@as(f32, @floatFromInt(@field(background, channel))) * alpha));
+    }
     rl.ClearBackground(background);
 
-    if (!pet.compact() and self.script.usesBuiltin() and Highlight.Element.marbling.visible()) {
-        const tint = focus.tint(.marbling, .{ .r = 255, .g = 255, .b = 255, .a = background.a });
-        self.renderer.drawMarbling(dt, viewport, self.motion, tint);
+    if (output_tex) |tex| {
+        const tw: f32 = @floatFromInt(tex.width);
+        const th: f32 = @floatFromInt(tex.height);
+        const cx = viewport.left + viewport.width() * 0.5;
+        const cy = viewport.top + viewport.height() * 0.5;
+        rl.rl.BeginScissorMode(
+            @intFromFloat(viewport.left),
+            @intFromFloat(viewport.top),
+            @intFromFloat(viewport.width()),
+            @intFromFloat(viewport.height()),
+        );
+        rl.rl.BeginBlendMode(rl.rl.BLEND_ALPHA_PREMULTIPLY);
+        rl.rl.DrawTexturePro(
+            tex,
+            .{ .x = 0, .y = 0, .width = tw, .height = -th },
+            .{ .x = @round(cx - tw * 0.5), .y = @round(cy - th * 0.5), .width = tw, .height = th },
+            .{},
+            0,
+            rl.WHITE,
+        );
+        rl.rl.EndBlendMode();
+        rl.rl.EndScissorMode();
     }
-
-    rl.BeginShaderMode(self.renderer.program);
-    const noise: f32 = if (pet.compact()) 0 else Config.Shader.noise_factor;
-    self.renderer.setUniforms(self.elapsed, noise, alpha);
-    rl.DrawTextureRec(
-        self.renderer.scene_texture.texture,
-        .{
-            .width = @floatFromInt(self.renderer.scene_texture.texture.width),
-            .height = @floatFromInt(-self.renderer.scene_texture.texture.height),
-        },
-        .{},
-        rl.WHITE,
-    );
-    rl.EndShaderMode();
 
     // Restore base values before UI, undo recording, and preset actions run.
     mod_guard.restore();

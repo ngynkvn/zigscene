@@ -29,7 +29,14 @@ const RaylibSink = struct {
         const v = &item.values;
         const color: rl.Color = .{ .r = item.color[0], .g = item.color[1], .b = item.color[2], .a = item.color[3] };
         switch (item.kind) {
-            c.ZS_CLEAR => rl.ClearBackground(color),
+            c.ZS_CLEAR => {
+                var clear = color;
+                inline for (.{ "r", "g", "b" }) |channel| {
+                    @field(clear, channel) = @intCast((@as(u16, @field(color, channel)) * color.a + 127) / 255);
+                }
+                rl.rlDrawRenderBatchActive();
+                rl.ClearBackground(clear);
+            },
             c.ZS_LINE => rl.DrawLineEx(vec2(v), vec2(v[2..]), v[4], color),
             c.ZS_CIRCLE => rl.DrawCircleV(vec2(v), v[2], color),
             c.ZS_RING => rl.DrawRing(vec2(v), v[2], v[3], 0, 360, 64, color),

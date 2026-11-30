@@ -18,5 +18,6 @@ void main()
     float grain = fract(sin(dot(fragTexCoord + fract(time), vec2(12.9898, 78.233))) * 43758.5453) * noiseFactor;
     // Grain covers empty areas only as far as the window background does, so
     // it never makes a transparent background more opaque than chosen.
-    finalColor = colDiffuse*vec4(vec3(r.r, g.g, b.b) + grain, alpha + grain*backgroundAlpha);
+    float coverage = min(1.0, alpha + grain*backgroundAlpha);
+    finalColor = colDiffuse * vec4(min(vec3(coverage), vec3(r.r, g.g, b.b) + grain), coverage);
 }

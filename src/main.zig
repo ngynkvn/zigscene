@@ -101,4 +101,6 @@ test "root" {
     _ = @import("scripting/tests.zig");
     _ = @import("modular/Signals.zig");
     _ = @import("modular/Modulation.zig");
+    _ = @import("graph/Graph.zig");
+    _ = @import("graph/Eval.zig");
 }
