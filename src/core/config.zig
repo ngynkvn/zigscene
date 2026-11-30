@@ -11,7 +11,6 @@ pub const Window = struct {
     pub var opacity: f32 = 1.0;
     pub const Scalars = [_]controls.Scalar{
         .{ "Window opacity", &opacity, .{ 0.15, 1.0 } },
-        .{ "FPS limit", &fps_limit, .{ 0, 360 } },
     };
 };
 
@@ -31,7 +30,6 @@ pub const Audio = struct {
     pub var volume: f32 = 0.40;
 
     pub const Scalars = [_]controls.Scalar{
-        .{ "Master volume", &volume, .{ 0.0, 1.0 } },
         .{ "Smoothing", &wave_blend, .{ 0.0, 0.98 } },
         .{ "Wave strength", &wave_gain, .{ 0.1, 3.0 } },
     };
@@ -99,10 +97,6 @@ pub const Visualizer = struct {
         pub const Scalars = [_]controls.Scalar{
             .{ "Amplitude", &amplitude, .{ 0, 100 } },
         };
-        pub const Colors = [_]controls.Color{
-            .{ "color1", &color1.x },
-            .{ "color2", &color2.x },
-        };
         pub var amplitude: f32 = 60;
         pub var color1: Vector3 = .{ .x = 0, .y = 0, .z = 0.96 };
         pub var color2: Vector3 = .{ .x = 100, .y = 1, .z = 0.90 };
@@ -113,11 +107,6 @@ pub const Visualizer = struct {
             .{ "Amplitude", &amplitude, .{ 0, 100 } },
             .{ "Base height", &base_h, .{ 0, 100 } },
             .{ "Trail decay (s)", &trail_decay, .{ 0.05, 2.0 } },
-        };
-        pub var Colors = [_]controls.Color{
-            .{ "color1", &color1.x },
-            .{ "color2", &color2.x },
-            .{ "color3", &trail_color.x },
         };
         pub var amplitude: f32 = 50;
         pub var base_h: f32 = 20;
@@ -150,9 +139,6 @@ pub const Visualizer = struct {
             .{ "Halo depth", &depth, .{ 0, 220 } },
             .{ "Halo spin", &spin, .{ -1, 1 } },
         };
-        pub const Colors = [_]controls.Color{
-            .{ "Halo hue", &hue },
-        };
     };
 
     pub const Bubble = struct {
@@ -165,10 +151,6 @@ pub const Visualizer = struct {
             .{ "Bubble color FX", &bubble_color_scale, .{ 0.0, 100 } },
             .{ "Ring height",     &height_ring,        .{ 0.0, 1 } },
             // zig fmt: on
-        };
-        pub var Colors = [_]controls.Color{
-            .{ "color1", &color1.x },
-            .{ "color2", &color2.x },
         };
         pub var ring_radius: f32 = 3.25;
         pub var sphere_radius: f32 = 3;

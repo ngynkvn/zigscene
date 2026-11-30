@@ -30,15 +30,18 @@ pub fn refreshCaptureDevices(self: *Session) void {
 }
 
 pub fn selectCaptureMode(self: *Session, mode: capture.Mode) void {
-    if (capture.active or self.selected_capture_mode == mode) return;
+    if (self.selected_capture_mode == mode) return;
     self.selected_capture_mode = mode;
     _ = capture.selectDevice(mode, -1);
     self.refreshCaptureDevices();
+    if (capture.active) self.startSelectedCapture() catch {};
 }
 
 pub fn selectCaptureDevice(self: *Session, index: i32) void {
-    if (capture.active) return;
-    if (capture.selectDevice(self.selected_capture_mode, index)) self.notice = null;
+    if (capture.active and index == self.selectedCaptureDevice()) return;
+    if (!capture.selectDevice(self.selected_capture_mode, index)) return;
+    self.notice = null;
+    if (capture.active) self.startSelectedCapture() catch {};
 }
 
 pub fn selectedCaptureDevice(self: *const Session) i32 {
@@ -149,6 +152,28 @@ pub fn queueLen(self: *const Session) usize {
 
 pub fn queueIndex(self: *const Session) usize {
     return self.queue.current;
+}
+
+pub fn queueNameAt(self: *const Session, index: usize) ?[]const u8 {
+    const path = self.queue.pathAt(index) orelse return null;
+    return std.fs.path.basename(path);
+}
+
+pub fn selectTrack(self: *Session, index: usize) void {
+    if (!capture.active and self.hasFile() and index == self.queue.current) return;
+    const path = self.queue.pathAt(index) orelse return;
+    if (playback.loadFile(path)) {
+        self.queue.current = index;
+        self.notice = null;
+        self.activateLoadedFile();
+    } else {
+        // Never remove the queue entry backed by the still-playing stream.
+        if (!(self.hasFile() and index == self.queue.current)) {
+            self.queue.removeAt(queue_allocator, index);
+        }
+        self.notice = "Could not open queued track. Current source kept.";
+        self.syncLooping();
+    }
 }
 
 pub fn canNextTrack(self: *const Session) bool {
@@ -410,6 +435,15 @@ test "session queues dropped files, skips invalid entries, and preserves active 
     try std.testing.expectEqual(Repeat.off, session.repeatMode());
     try std.testing.expect(!session.canPreviousTrack());
     try std.testing.expect(session.canNextTrack());
+
+    // Selecting the active track is a no-op and does not evict it; selecting another loads it.
+    session.selectTrack(session.queueIndex());
+    try std.testing.expectEqualStrings("one.wav", session.filename());
+    try std.testing.expectEqual(@as(usize, 2), session.queueLen());
+    session.selectTrack(1);
+    try std.testing.expectEqualStrings("two.wav", session.filename());
+    session.selectTrack(0);
+    try std.testing.expectEqualStrings("one.wav", session.filename());
 
     // Stepping and clearing A/B loop on an active file works cleanly.
     session.stepLoop();

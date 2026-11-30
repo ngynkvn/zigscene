@@ -12,7 +12,7 @@ const geometry = @import("geometry.zig");
 const ui = @import("theme.zig");
 const WaveformCache = @import("WaveformCache.zig");
 
-pub const Action = enum { open_audio, toggle_devices, show_devices };
+pub const Action = enum { open_audio, toggle_devices };
 pub const Context = struct {
     /// A dialog is open over the workspace, so the dock must not start one.
     modal: bool,
@@ -222,7 +222,7 @@ fn drawCompact(audio: *AudioSession, dock: rl.Rectangle) void {
     nextButton(audio, ui.rect(dock.x + 64, row + 2, 24, 24));
     if (ui.button(ui.rect(dock.x + 94, row, 52, 28), "Open", false, !modal)) request = .open_audio;
     if (ui.button(ui.rect(dock.x + 152, row, 72, 28), if (live) "Stop live" else "Capture", live, builtin.os.tag != .emscripten and !modal)) audio.toggleCapture();
-    if (ui.button(ui.rect(dock.x + 230, row, 64, 28), "Devices", devices_open, builtin.os.tag != .emscripten and !modal)) request = .show_devices;
+    if (ui.button(ui.rect(dock.x + 230, row, 64, 28), "Devices", devices_open, builtin.os.tag != .emscripten and !modal)) request = .toggle_devices;
     repeatButton(audio, ui.rect(dock.x + 300, row, 48, 28), true);
     loopButton(audio, ui.rect(dock.x + 354, row, 42, 28), file and !modal and audio.timeLength() > AudioSession.LoopRange.min_span_seconds, true);
     if (ui.button(ui.rect(dock.x + dock.width - 62, row, 52, 28), "Hide", false, !modal)) config.Interface.show_player = false;
@@ -306,8 +306,10 @@ fn drawWaveformScrubber(audio: *AudioSession, bounds: rl.Rectangle, timer: bool)
     const played = std.math.clamp(audio.timePlayed() / @max(duration, 0.001), 0, 1);
     waveform_cache.draw(waveform, bounds, played);
     if (waveform.len == 0) {
-        ui.label(if (@import("../audio/playback.zig").previewPending()) "Building waveform..." else "Waveform unavailable; seeking still works.", bounds.x + 8, bounds.y + bounds.height / 2 - 14, 11, ui.muted);
         ui.hline(bounds.x, bounds.y + bounds.height / 2, bounds.width, ui.divider);
+        if (!timer) {
+            ui.label(if (@import("../audio/playback.zig").previewPending()) "Building waveform..." else "Waveform unavailable; seeking still works.", bounds.x + 8, bounds.y + bounds.height / 2 - 14, 11, ui.muted);
+        }
     }
     drawLoopOverlay(audio.loop, duration, bounds);
     const playhead_x = bounds.x + bounds.width * played;
@@ -325,6 +327,26 @@ fn drawWaveformScrubber(audio: *AudioSession, bounds: rl.Rectangle, timer: bool)
         const timer_bounds = ui.rect(bounds.x + bounds.width - timer_width - 3, bounds.y + 3, timer_width, bounds.height - 6);
         ui.framed(timer_bounds, 3, ui.well, ui.divider);
         ui.centered(value, timer_bounds, 12, ui.text);
+        // Show the current track name on the left opposite the compact timer pill.
+        var name_right = bounds.x + 6;
+        const max_name_w = timer_bounds.x - bounds.x - 14;
+        if (max_name_w > 60) {
+            var raw_name: [512]u8 = undefined;
+            var fit_name: [256]u8 = undefined;
+            const raw = std.mem.printSentinel(&raw_name, "{s}", .{audio.filename()}, 0) catch "Audio file";
+            const capped_w = if (waveform.len == 0) @min(max_name_w * 0.5, max_name_w - 10) else max_name_w - 10;
+            const label = ui.fitted(raw, 11, capped_w, &fit_name);
+            const pill_w = ui.textWidth(label, 11) + 12;
+            const pill = ui.rect(bounds.x + 3, bounds.y + 3, pill_w, bounds.height - 6);
+            ui.framed(pill, 3, rl.Fade(ui.well, 0.85), ui.divider);
+            ui.centered(label, pill, 11, ui.secondary);
+            name_right = pill.x + pill.width + 8;
+        }
+        if (waveform.len == 0 and timer_bounds.x - name_right > 72) {
+            var status_buf: [256]u8 = undefined;
+            const status = if (@import("../audio/playback.zig").previewPending()) "Building waveform..." else "Waveform unavailable";
+            ui.label(ui.fitted(status, 11, timer_bounds.x - name_right - 6, &status_buf), name_right, bounds.y + (bounds.height - 11) / 2, 11, ui.muted);
+        }
     }
     if (hovering) {
         var preview_buffer: [48]u8 = undefined;

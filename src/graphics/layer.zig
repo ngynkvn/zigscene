@@ -53,7 +53,7 @@ pub const Layer = enum {
     }
 
     pub fn visible(self: Layer) bool {
-        if (solo != null and solo != self) return false;
+        if (solo) |target| return target == self;
         return self.enabled().*;
     }
 };
@@ -73,7 +73,7 @@ test "each layer has a registered toggle and settings under its prefix" {
     }
 }
 
-test "solo hides every other layer without changing saved visibility" {
+test "solo previews the target layer even when hidden without changing saved visibility" {
     const before = Layer.solo;
     defer Layer.solo = before;
     const Scene = Config.Scene;
@@ -83,7 +83,9 @@ test "solo hides every other layer without changing saved visibility" {
     Layer.solo = .halo;
     for (Layer.all) |layer| try std.testing.expectEqual(layer == .halo, layer.visible());
     try std.testing.expect(Scene.halo);
-    Layer.solo = null;
     Scene.halo = false;
+    // Soloing a hidden layer previews it cleanly instead of blanking the canvas.
+    try std.testing.expect(Layer.halo.visible());
+    Layer.solo = null;
     try std.testing.expect(!Layer.halo.visible());
 }

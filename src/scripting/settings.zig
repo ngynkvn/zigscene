@@ -33,6 +33,9 @@ pub const Setting = struct {
 fn scalar(name: [:0]const u8, target: *f32, min: f64, max: f64) Setting {
     return .{ .name = name, .target = .{ .scalar = target }, .min = min, .max = max };
 }
+fn labeledScalar(name: [:0]const u8, label: [:0]const u8, target: *f32, min: f64, max: f64) Setting {
+    return .{ .name = name, .label = label, .target = .{ .scalar = target }, .min = min, .max = max };
+}
 fn boolean(name: [:0]const u8, target: *bool) Setting {
     return .{ .name = name, .target = .{ .boolean = target } };
 }
@@ -58,6 +61,8 @@ fn variable(comptime Group: type, comptime value: *f32) [:0]const u8 {
 const V = Config.Visualizer;
 pub const entries = [_]Setting{
     boolean("window.always_on_top", &Config.Window.always_on_top),
+    labeledScalar("window.fps_limit", "FPS limit", &Config.Window.fps_limit, 0, 360),
+    labeledScalar("audio.volume", "Master volume", &Config.Audio.volume, 0, 1),
     scalar("interface.scale_percent", &Config.Interface.scale_percent, 75, 150),
     scalar("interface.panel_width", &Config.Interface.panel_width, 240, 2000),
     scalar("interface.panel_height", &Config.Interface.panel_height, 0, 2000),

@@ -31,7 +31,7 @@ pub const Example = enum { palette, orbit, sculpture };
 pub const examples = [_]struct { label: [:0]const u8, source: []const u8 }{
     .{ .label = "Palette", .source = @embedFile("examples/palette.lua") },
     .{ .label = "Orbit", .source = @embedFile("examples/orbit.lua") },
-    .{ .label = "Sculpture", .source = @embedFile("examples/sculpture.lua") },
+    .{ .label = "Orbital 3D", .source = @embedFile("examples/sculpture.lua") },
 };
 
 runtime: ?*c.ZsScene = null,

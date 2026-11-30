@@ -54,21 +54,24 @@ pub fn main() !void {
     try expect(app.applied_window_opacity == 1 and config.Window.opacity == 0.55, "preserve window opacity preference");
     try screenshot(".tmp/pet-check/compact.png");
 
-    // This point covers the amplitude row after the controls expand. Opening
+    // This point covers the Halo radius row after the controls expand. Opening
     // must not dispatch the same press to that row's right-click reset.
-    gui.onTabChange(.scalar);
-    click(&app, 100, 130, rl.MOUSE_BUTTON_RIGHT);
+    config.Visualizer.Halo.radius = 200;
+    gui.onTabChange(.layers);
+    StudioPanel.selectLayer(.halo);
+    gui.workspace.scroll = 240;
+    click(&app, 100, 264, rl.MOUSE_BUTTON_RIGHT);
     try expect(!pet.compact(), "open controls with right-click");
-    try expect(config.Visualizer.WaveFormLine.amplitude == 81, "opening must not reset an exposed control");
+    try expect(config.Visualizer.Halo.radius == 200, "opening must not reset an exposed control");
     try expect(app.renderer.scene_texture.texture.width == rl.GetScreenWidth(), "resize render texture with controls");
     try expect(!rl.IsWindowState(rl.FLAG_WINDOW_TOPMOST), "restore topmost preference in controls");
     try expect(app.applied_fps_limit == 0 and app.applied_window_opacity == 0.55, "restore presentation preferences");
 
-    click(&app, 100, 130, rl.MOUSE_BUTTON_RIGHT);
+    click(&app, 100, 264, rl.MOUSE_BUTTON_RIGHT);
     try expect(!pet.compact(), "right-click over controls must not close them");
-    try expect(config.Visualizer.WaveFormLine.amplitude == 60, "right-click still resets the amplitude");
-    gui.onTabChange(.presets);
-    StudioPanel.text_editing = true;
+    try expect(config.Visualizer.Halo.radius == 115, "right-click still resets the halo radius");
+    gui.onTabChange(.looks);
+    StudioPanel.state.active_text = .preset_name;
     click(&app, 700, 200, rl.MOUSE_BUTTON_RIGHT);
     try expect(pet.compact() and !gui.editingValue(), "close controls and end text editing");
     try expect(config.Shader.alpha_factor == 0.4 and config.Shader.noise_factor == 0.2, "preserve shader preferences");

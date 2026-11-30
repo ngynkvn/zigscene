@@ -85,6 +85,9 @@ test "root" {
     _ = @import("graphics/visualizers/spectrum.zig");
     _ = @import("graphics/visualizers/halo.zig");
     _ = @import("gui.zig");
+    _ = @import("gui/StudioPanel.zig");
+    _ = @import("gui/fields.zig");
+    _ = @import("gui/theme.zig");
     _ = @import("gui/Player.zig");
     _ = @import("gui/Cursor.zig");
     _ = @import("gui/Focus.zig");

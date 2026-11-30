@@ -7,6 +7,8 @@ const Cursor = @import("Cursor.zig");
 var cursor: Cursor = .{};
 pub var scale_factor: f32 = 1;
 pub var blocked = false;
+var clip_rect: ?rl.Rectangle = null;
+var scroll_offset: f32 = 0;
 var focus: @import("Focus.zig") = .{};
 pub var typing = false;
 var tip_buffer: [256]u8 = @splat(0);
@@ -20,7 +22,8 @@ pub fn keyboardActive() bool {
 fn controlId(bounds: rl.Rectangle, name: []const u8) u64 {
     var hash = std.hash.Wyhash.init(0);
     hash.update(name);
-    const position = [_]i32{ @intFromFloat(bounds.x), @intFromFloat(bounds.y) };
+    // Offset by the active scroll position so scrolled controls keep a stable focus ID.
+    const position = [_]i32{ @intFromFloat(@round(bounds.x)), @intFromFloat(@round(bounds.y + scroll_offset)) };
     hash.update(std.mem.asBytes(&position));
     return hash.final();
 }
@@ -230,8 +233,18 @@ pub fn centered(value: [:0]const u8, bounds: rl.Rectangle, size: f32, color: rl.
     label(value, bounds.x + (bounds.width - textWidth(value, size)) / 2, bounds.y + (bounds.height - size) / 2, size, color);
 }
 
+pub fn hoveredAt(bounds: rl.Rectangle, point: rl.Vector2) bool {
+    if (blocked or !rl.CheckCollisionPointRec(point, bounds)) return false;
+    if (clip_rect) |clip| return rl.CheckCollisionPointRec(point, clip);
+    return true;
+}
+
 pub fn hovered(bounds: rl.Rectangle) bool {
-    return !blocked and rl.CheckCollisionPointRec(mousePosition(), bounds);
+    return hoveredAt(bounds, mousePosition());
+}
+
+pub fn overlapsView(view: rl.Rectangle, y: f32, h: f32) bool {
+    return y + h > view.y and y < view.y + view.height;
 }
 
 const ButtonKind = enum {
@@ -468,8 +481,15 @@ pub fn resetCursor() void {
     cursor.begin();
     if (cursor.change()) |next| rl.SetMouseCursor(next);
 }
-pub fn beginScissor(bounds: rl.Rectangle) void {
+pub fn beginScissor(bounds: rl.Rectangle, scroll_y: f32) void {
+    clip_rect = bounds;
+    scroll_offset = scroll_y;
     rl.BeginScissorMode(@intFromFloat(bounds.x * scale_factor), @intFromFloat(bounds.y * scale_factor), @intFromFloat(bounds.width * scale_factor), @intFromFloat(bounds.height * scale_factor));
+}
+pub fn endScissor() void {
+    clip_rect = null;
+    scroll_offset = 0;
+    rl.EndScissorMode();
 }
 pub fn valueBox(bounds: rl.Rectangle, buffer: [*]u8, value: *f32) bool {
     // raygui performs its own hit testing, so give it the matching mouse scale.
@@ -490,4 +510,29 @@ pub fn textBox(bounds: rl.Rectangle, buffer: []u8, editing: bool) bool {
     if (!editing and focused and rl.IsKeyPressed(rl.KEY_ENTER)) return true;
     if (editing and rl.IsKeyPressed(rl.KEY_TAB)) return true;
     return rl.GuiTextBox(bounds, buffer.ptr, @intCast(buffer.len), editing) != 0;
+}
+
+test "controlId stays stable across scrolling and hovered respects scissor clip" {
+    const prev_clip = clip_rect;
+    const prev_scroll = scroll_offset;
+    const prev_blocked = blocked;
+    defer {
+        clip_rect = prev_clip;
+        scroll_offset = prev_scroll;
+        blocked = prev_blocked;
+    }
+    blocked = false;
+    scroll_offset = 0;
+    const id_top = controlId(rect(12, 140, 200, 28), "Alpha");
+    scroll_offset = 65;
+    const id_scrolled = controlId(rect(12, 75, 200, 28), "Alpha");
+    try std.testing.expectEqual(id_top, id_scrolled);
+
+    clip_rect = rect(10, 100, 300, 200);
+    // Partially clipped widget stays hoverable inside the clip, blocked outside it.
+    const partial = rect(10, 90, 200, 30);
+    try std.testing.expect(hoveredAt(partial, .{ .x = 50, .y = 105 }));
+    try std.testing.expect(!hoveredAt(partial, .{ .x = 50, .y = 95 }));
+    try std.testing.expect(overlapsView(clip_rect.?, 90, 30));
+    try std.testing.expect(!overlapsView(clip_rect.?, 60, 30));
 }

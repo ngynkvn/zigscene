@@ -18,7 +18,7 @@ pub fn main() !void {
     var pcm: [config.Audio.buffer_size * 2]f32 = undefined;
     for (&pcm, 0..) |*value, i| value.* = 0.4 * @sin(@as(f32, @floatFromInt(i / 2)) * 0.09);
     std.debug.print("scene benchmark: {d}x{d}, {s}, synthetic PCM, uncapped\n", .{ rl.GetScreenWidth(), rl.GetScreenHeight(), @tagName(@import("builtin").mode) });
-    for ([_]gui.Tab{ .scalar, .none }) |tab| {
+    for ([_]gui.Tab{ .layers, .none }) |tab| {
         gui.onTabChange(tab);
         // Repeat in reverse order to reduce warmup/order bias.
         for ([_]c_int{ 1, 0, 0, 1 }) |buffers| {

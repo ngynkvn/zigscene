@@ -71,7 +71,7 @@ pub fn run(self: *App) void {
 fn applyOptions(self: *App, options: cli.Options) void {
     if (options.scene_path) |path| {
         self.script.loadFile(path);
-        gui.onTabChange(.scene);
+        gui.openLuaInspector();
     }
     if (options.list_audio_devices) AudioSession.listDevices();
     if (options.file) |path| self.audio.playFile(path);
@@ -145,7 +145,7 @@ pub fn frame(self: *App) void {
         .camera = self.input.camera,
         .rotation = self.input.rotation_offset,
         .halo_tilt = self.input.halo_tilt,
-        .focus = Highlight.init(if (scene_only) null else gui.hoveredElement()),
+        .focus = Highlight.init(if (scene_only) null else gui.hoveredElement(&self.script)),
     };
     if (self.script.usesBuiltin()) self.layers.update(scene);
 

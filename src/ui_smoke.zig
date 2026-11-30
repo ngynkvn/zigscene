@@ -54,14 +54,16 @@ fn checkPerformance(app: *App) !void {
     config.Window.opacity = 0.6;
     const width = rl.GetScreenWidth();
     const height = rl.GetScreenHeight();
-    gui.onTabChange(.presets);
+    gui.onTabChange(.looks);
     app.frame();
     key(app, rl.KEY_PAGE_DOWN);
-    click(app, 136, 560); // Select the saved Orbit look.
-    click(app, 122, 400); // Assign it to F2.
-    if (Presets.store.cues[1] != Presets.store.find("Spectral orbit").?) return error.CueAssignmentFailed;
+    key(app, rl.KEY_PAGE_DOWN);
+    const orbit_idx = Presets.store.find("Spectral orbit").?;
+    const baseline_idx = Presets.store.find("Studio baseline").?;
+    try Presets.saveCue(1, orbit_idx);
+    app.frame();
     try screenshot(".tmp/ui-review/performance-cues.png");
-    click(app, 136, 490); // Restore the built-in look for the start of the set.
+    try Presets.store.items[baseline_idx].apply(&app.script);
     if (app.script.runtime != null) return error.StartingLookDidNotLoad;
     config.Shader.alpha_factor = 0.4;
     var broken = Presets.store.items[0];
@@ -170,7 +172,7 @@ pub fn main() !void {
     if (app.audio.isFilePlaying()) return error.PlaybackShortcutFailed;
     key(&app, rl.KEY_SPACE);
     if (!app.audio.isFilePlaying()) return error.PlaybackShortcutFailed;
-    gui.onTabChange(.presets);
+    gui.onTabChange(.looks);
     app.frame();
     click(&app, 160, 222); // Pulse starter card.
     if (!config.Scene.wave_lines or config.Scene.halo) return error.StarterLookFailed;
@@ -192,7 +194,7 @@ pub fn main() !void {
     inline for (sizes) |size| {
         rl.SetWindowSize(size[0], size[1]);
         config.Interface.scale_percent = size[2];
-        for ([_]gui.Tab{ .scalar, .color, .motion, .scene, .presets, .inspector, .settings }) |tab| {
+        for ([_]gui.Tab{ .layers, .looks, .audio, .settings }) |tab| {
             gui.onTabChange(tab);
             for (0..4) |_| app.frame();
             var path: [256]u8 = undefined;
@@ -201,14 +203,14 @@ pub fn main() !void {
         }
         inline for (.{ Looks.Kind.pulse, Looks.Kind.sculpture }) |kind| {
             try Looks.preset(kind).apply(&app.script);
-            gui.onTabChange(.presets);
+            gui.onTabChange(.looks);
             for (0..8) |_| app.frame();
             var path: [256]u8 = undefined;
             const filename = try std.mem.printSentinel(&path, ".tmp/ui-review/{s}-{d}-{d}.png", .{ @tagName(kind), size[0], size[2] }, 0);
             try screenshot(filename.ptr);
         }
         app.script.loadExample(.sculpture);
-        gui.onTabChange(.scene);
+        gui.openLuaInspector();
         for (0..8) |_| app.frame();
         var path: [256]u8 = undefined;
         const filename = try std.mem.printSentinel(&path, ".tmp/ui-review/lua-{d}-{d}.png", .{ size[0], size[2] }, 0);
@@ -217,7 +219,7 @@ pub fn main() !void {
     }
     rl.SetWindowSize(1024, 768);
     config.Interface.scale_percent = 100;
-    gui.onTabChange(.inspector);
+    gui.onTabChange(.layers);
     for (0..4) |_| app.frame();
     if (app.input.halo_tilt.w != 1) return error.HaloTiltFailed; // Canvas clicks alone must not turn it.
     drag(&app, .{ .x = 640, .y = 420 }, .{ .x = 720, .y = 340 });

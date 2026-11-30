@@ -1,61 +1,69 @@
+//! Workspace chrome: header tabs, docked inspector panel, audio/settings views,
+//! status bar with quick cues, and welcome/path dialogs.
 const std = @import("std");
 const builtin = @import("builtin");
 const AudioSession = @import("audio/Session.zig");
 const config = @import("core/config.zig");
-const Direction = @import("core/event.zig").Direction;
 const geometry = @import("gui/geometry.zig");
 const State = @import("editor/State.zig");
+const Presets = @import("editor/Presets.zig");
 const StudioPanel = @import("gui/StudioPanel.zig");
-const controls = @import("gui/controls.zig");
 const fields = @import("gui/fields.zig");
 const ui = @import("gui/theme.zig");
 const rl = @import("raylib");
 const Player = @import("gui/Player.zig");
 const ScriptScene = @import("scripting/Scene.zig");
-const ScriptPanel = @import("gui/ScriptPanel.zig");
-var scene_prefix: f32 = 0;
-var scene_revision: ?u64 = null;
-var audio_content_height: f32 = 210;
+const Element = @import("graphics/Highlight.zig").Element;
+
+pub const Direction = enum { horizontal, vertical };
+pub const Tab = enum(c_int) { none, layers, looks, audio, settings };
+const ResizeMode = enum { none, width, height, both };
+
+pub const Workspace = struct {
+    active_tab: Tab = .layers,
+    previous_tab: Tab = .layers,
+    devices_return_tab: ?Tab = null,
+    scroll: f32 = 0,
+    saved_scroll: [std.enums.values(Tab).len]f32 = @splat(0),
+    path_entry: bool = false,
+    path_buffer: [4096]u8 = @splat(0),
+    fit_requested: bool = false,
+    fit_visible: bool = false,
+    welcome_open: bool = false,
+    welcome_dismissed: bool = false,
+    settings_reset_requested: bool = false,
+    performance_requested: bool = false,
+    scene_revision: ?u64 = null,
+    audio_content_height: f32 = 300,
+    looks_content_height: f32 = 640,
+    layers_content_height: f32 = 640,
+    resize_mode: ResizeMode = .none,
+    resize_origin: rl.Vector2 = .{},
+    resize_size: geometry.Size = .{ .width = 320, .height = 500 },
+};
+
+pub var workspace: Workspace = .{};
 
 pub fn deinit() void {
     Player.deinit();
 }
 
-const Element = @import("graphics/Highlight.zig").Element;
-
-pub const Tab = enum(c_int) { none, scalar, color, motion, scene, settings, audio, presets, inspector };
-var active_tab: Tab = .inspector;
-var path_entry = false;
-var path_buffer: [4096]u8 = @splat(0);
-var previous_tab: Tab = .inspector;
-var fit_requested = false;
-var welcome_open = false;
-var welcome_dismissed = false;
 pub fn takeFitRequest() bool {
-    const fit = fit_requested;
-    fit_requested = false;
+    const fit = workspace.fit_requested;
+    workspace.fit_requested = false;
     return fit;
 }
-var scroll: f32 = 0;
-var saved_scroll: [9]f32 = @splat(0);
-var settings_reset_requested = false;
-var performance_requested = false;
-const resize_id = 3000;
-const ResizeMode = enum { none, width, height, both };
-var resize_mode: ResizeMode = .none;
-var resize_origin: rl.Vector2 = .{};
-var resize_size: geometry.Size = .{ .width = 320, .height = 500 };
 
 /// Apply the reset between frames, before any controls or scripts run again.
 pub fn takeSettingsReset() bool {
-    const requested = settings_reset_requested;
-    settings_reset_requested = false;
+    const requested = workspace.settings_reset_requested;
+    workspace.settings_reset_requested = false;
     return requested;
 }
 
 pub fn takePerformanceRequest() bool {
-    const requested = performance_requested;
-    performance_requested = false;
+    const requested = workspace.performance_requested;
+    workspace.performance_requested = false;
     return requested;
 }
 
@@ -63,28 +71,49 @@ pub fn resetWorkspace() void {
     fields.editing = null;
     fields.active_slider = null;
     Player.seeking = false;
-    resize_mode = .none;
-    scroll = 0;
-    saved_scroll = @splat(0);
-    scene_revision = null;
+    workspace.resize_mode = .none;
+    workspace.scroll = 0;
+    workspace.saved_scroll = @splat(0);
+    workspace.scene_revision = null;
     Element.solo = null;
     StudioPanel.resetWorkspace();
 }
 
 pub fn onTabChange(next: Tab) void {
-    if (active_tab == next) return;
+    if (workspace.active_tab == next) return;
     fields.editing = null;
-    StudioPanel.text_editing = false;
+    StudioPanel.stopTextEditing();
     fields.active_slider = null;
-    resize_mode = .none;
-    saved_scroll[@intCast(@backingInt(active_tab))] = scroll;
-    active_tab = next;
-    if (next != .none) previous_tab = next;
-    scroll = saved_scroll[@intCast(@backingInt(next))];
+    workspace.resize_mode = .none;
+    if (next != .audio) workspace.devices_return_tab = null;
+    workspace.saved_scroll[@intCast(@backingInt(workspace.active_tab))] = workspace.scroll;
+    workspace.active_tab = next;
+    if (next != .none) workspace.previous_tab = next;
+    workspace.scroll = workspace.saved_scroll[@intCast(@backingInt(next))];
+}
+
+pub fn toggleDevices() void {
+    if (workspace.active_tab == .audio) {
+        const back = workspace.devices_return_tab orelse .layers;
+        workspace.devices_return_tab = null;
+        onTabChange(back);
+    } else {
+        workspace.devices_return_tab = workspace.active_tab;
+        onTabChange(.audio);
+    }
+}
+
+pub fn togglePanel() void {
+    onTabChange(if (workspace.active_tab == .none) workspace.previous_tab else .none);
+}
+
+pub fn openLuaInspector() void {
+    StudioPanel.selectLua();
+    onTabChange(.layers);
 }
 
 pub fn editingValue() bool {
-    return fields.editing != null or StudioPanel.text_editing or path_entry;
+    return fields.editing != null or StudioPanel.editingText() or workspace.path_entry;
 }
 
 /// End transient UI gestures before hiding the editor.
@@ -92,9 +121,9 @@ pub fn cancelInteraction(audio: *AudioSession, script: *ScriptScene) void {
     audio.endSeek();
     Player.seeking = false;
     fields.editing = null;
-    StudioPanel.text_editing = false;
+    StudioPanel.stopTextEditing();
     fields.active_slider = null;
-    resize_mode = .none;
+    workspace.resize_mode = .none;
     State.history.record(script);
 }
 
@@ -119,60 +148,68 @@ fn viewport() rl.Rectangle {
 
 /// UI wheel gestures must not also move the scene camera.
 pub fn pointerOverUi() bool {
-    return path_entry or ui.hovered(fitBounds()) or resize_mode != .none or @import("core/debug.zig").pointerOverUi() or
-        (welcome_open and ui.hovered(welcomeBounds())) or
+    return workspace.path_entry or (workspace.fit_visible and ui.hovered(fitBounds())) or workspace.resize_mode != .none or @import("core/debug.zig").pointerOverUi() or
+        (workspace.welcome_open and ui.hovered(welcomeBounds())) or
         ui.hovered(headerBounds()) or ui.hovered(statusBounds()) or
         (config.Interface.show_player and ui.hovered(dockBounds())) or
-        (active_tab != .none and ui.hovered(ui.rect(panel().x, panel().y, panel().width + 6, panel().height + 6)));
+        (workspace.active_tab != .none and ui.hovered(ui.rect(panel().x, panel().y, panel().width + 6, panel().height + 6)));
 }
 
 pub fn prepareScene(script: *ScriptScene) void {
-    if (scene_revision != script.revision) {
+    if (workspace.scene_revision != script.revision) {
         Element.solo = null;
-        scene_revision = script.revision;
+        workspace.scene_revision = script.revision;
+        if (script.runtime != null and !script.usesBuiltin()) StudioPanel.selectLua();
     }
-    scene_prefix = ScriptPanel.height(script, viewport().width);
+    StudioPanel.syncSelection(script);
+    const view_w = viewport().width;
+    workspace.layers_content_height = StudioPanel.layersHeight(script, view_w);
+    workspace.looks_content_height = StudioPanel.looksHeight(script, view_w);
 }
 
 pub fn frame(audio: *AudioSession, script: *ScriptScene) void {
-    ui.blocked = path_entry;
+    ui.blocked = workspace.path_entry;
     fields.script = script;
+    fields.beginFrame();
     State.history.sync(script);
     defer {
+        fields.endFrame();
         if (!rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT) and !editingValue()) State.history.record(script);
     }
-    if (active_tab == .audio and !audio.capture_devices_loaded) audio.refreshCaptureDevices();
-    audio_content_height = 210 + @as(f32, @floatFromInt(audio.capture_devices.count)) * 38;
+    if (workspace.active_tab == .audio and !audio.capture_devices_loaded) audio.refreshCaptureDevices();
+    workspace.audio_content_height = audioContentHeight(audio);
     Player.update(audio);
     if (!rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
         fields.active_slider = null;
-        resize_mode = .none;
+        workspace.resize_mode = .none;
     }
     resizePanel();
     drawHeader();
-    if (active_tab != .none) drawPanel(script, audio);
-    if (Player.draw(audio, dockBounds(), .{ .modal = path_entry, .devices_open = active_tab == .audio })) |action| switch (action) {
+    if (workspace.active_tab != .none) drawPanel(script, audio);
+    if (Player.draw(audio, dockBounds(), .{ .modal = workspace.path_entry, .devices_open = workspace.active_tab == .audio })) |action| switch (action) {
         .open_audio => openAudio(audio),
-        .show_devices => onTabChange(.audio),
         .toggle_devices => {
-            onTabChange(if (active_tab == .audio) .none else .audio);
-            if (active_tab == .audio) audio.refreshCaptureDevices();
+            toggleDevices();
+            if (workspace.active_tab == .audio) audio.refreshCaptureDevices();
         },
     };
     drawStatusBar(audio, script);
-    if ((audio.hasFile() or audio.captureActive()) and ui.button(fitBounds(), "Fit scene", false, script.usesBuiltin())) fit_requested = true;
-    welcome_open = !welcome_dismissed and !audio.hasFile() and !audio.captureActive();
-    if (welcome_open) drawWelcome(audio);
+    workspace.fit_visible = script.usesBuiltin() and (audio.hasFile() or audio.captureActive());
+    if (workspace.fit_visible and ui.button(fitBounds(), "Fit scene", false, true)) {
+        workspace.fit_requested = true;
+    }
+    workspace.welcome_open = !workspace.welcome_dismissed and !audio.hasFile() and !audio.captureActive();
+    if (workspace.welcome_open) drawWelcome(audio);
     ui.blocked = false;
-    if (path_entry) drawPathEntry(audio);
+    if (workspace.path_entry) drawPathEntry(audio);
 }
 
 pub fn openAudio(audio: *AudioSession) void {
     fields.editing = null;
     fields.active_slider = null;
-    StudioPanel.text_editing = false;
+    StudioPanel.stopTextEditing();
     const picked = @import("audio/Picker.zig").open() catch {
-        path_entry = true;
+        workspace.path_entry = true;
         return;
     };
     if (picked) |path| audio.playFile(path);
@@ -191,14 +228,14 @@ fn drawWelcome(audio: *AudioSession) void {
     ui.card(box);
     ui.centered("Bring your scene to life", ui.rect(box.x, box.y + 30, w, 24), 21, ui.text);
     ui.centered("Open a track or capture live audio.", ui.rect(box.x, box.y + 58, w, 18), 13, ui.muted);
-    if (ui.primaryButton(ui.rect(box.x + 28, box.y + 90, w - 56, 34), "Open audio", !path_entry)) openAudio(audio);
-    if (ui.secondaryButton(ui.rect(box.x + 28, box.y + 132, w - 56, 34), "Capture system audio", !path_entry and builtin.os.tag != .emscripten)) {
+    if (ui.primaryButton(ui.rect(box.x + 28, box.y + 90, w - 56, 34), "Open audio", !workspace.path_entry)) openAudio(audio);
+    if (ui.secondaryButton(ui.rect(box.x + 28, box.y + 132, w - 56, 34), "Capture system audio", !workspace.path_entry and builtin.os.tag != .emscripten)) {
         audio.startCapture(.system, -1) catch onTabChange(.audio);
     }
-    ui.centered("You can also drop an MP3, WAV or OGG.", ui.rect(box.x, box.y + 182, w, 18), 11, ui.muted);
-    if (ui.iconButton(ui.rect(box.x + w - 34, box.y + 4, 28, 28), .close, "Close welcome dialog", false, !path_entry)) {
-        welcome_dismissed = true;
-        welcome_open = false;
+    ui.centered("You can also drop an MP3, WAV, OGG or FLAC.", ui.rect(box.x, box.y + 182, w, 18), 11, ui.muted);
+    if (ui.iconButton(ui.rect(box.x + w - 34, box.y + 4, 28, 28), .close, "Close welcome dialog", false, !workspace.path_entry)) {
+        workspace.welcome_dismissed = true;
+        workspace.welcome_open = false;
     }
 }
 
@@ -209,12 +246,12 @@ fn drawPathEntry(audio: *AudioSession) void {
     ui.fill(ui.rect(0, 0, width(), height()), rl.Fade(ui.background, 0.8));
     ui.card(box);
     ui.label("Open audio file", box.x + 20, box.y + 16, 16, ui.text);
-    ui.label("Paste the full path to an MP3, WAV or OGG.", box.x + 20, box.y + 42, 12, ui.muted);
-    const submit = ui.textBox(ui.rect(box.x + 20, box.y + 66, w - 40, 30), &path_buffer, true);
-    if (ui.secondaryButton(ui.rect(box.x + w - 200, box.y + 110, 84, 30), "Cancel", true) or rl.IsKeyPressed(rl.KEY_ESCAPE)) path_entry = false;
-    if (ui.primaryButton(ui.rect(box.x + w - 104, box.y + 110, 84, 30), "Open", path_buffer[0] != 0) or (submit and path_buffer[0] != 0)) {
-        audio.playFile(std.mem.sliceTo(&path_buffer, 0));
-        path_entry = false;
+    ui.label("Paste the full path to an MP3, WAV, OGG or FLAC.", box.x + 20, box.y + 42, 12, ui.muted);
+    const submit = ui.textBox(ui.rect(box.x + 20, box.y + 66, w - 40, 30), &workspace.path_buffer, true);
+    if (ui.secondaryButton(ui.rect(box.x + w - 200, box.y + 110, 84, 30), "Cancel", true) or rl.IsKeyPressed(rl.KEY_ESCAPE)) workspace.path_entry = false;
+    if (ui.primaryButton(ui.rect(box.x + w - 104, box.y + 110, 84, 30), "Open", workspace.path_buffer[0] != 0) or (submit and workspace.path_buffer[0] != 0)) {
+        audio.playFile(std.mem.sliceTo(&workspace.path_buffer, 0));
+        workspace.path_entry = false;
     }
 }
 
@@ -232,84 +269,44 @@ fn drawHeader() void {
     }
     const wide = width() >= 900;
     if (wide) ui.label("zigscene", 46, middle - 8, 15, ui.text);
-    const tabs = .{ .{ "Layers", Tab.inspector }, .{ "Looks", Tab.presets }, .{ "Scene", Tab.scene }, .{ "Motion", Tab.motion }, .{ "Color", Tab.color }, .{ "Shape", Tab.scalar } };
-    const tab_w: f32 = if (wide) 72 else 60;
+    // Tabs match left-to-right shortcuts 1-4.
+    const tabs = .{
+        .{ "Layers / 1", Tab.layers },
+        .{ "Looks / 2", Tab.looks },
+        .{ "Audio / 3", Tab.audio },
+        .{ "Settings / 4", Tab.settings },
+    };
+    const tab_w: f32 = if (wide) 96 else 84;
     const tab_x: f32 = if (wide) 132 else 50;
     ui.vline(tab_x - 10, middle - 10, 20, ui.divider);
     inline for (tabs, 0..) |tab, i| {
         const bounds = ui.rect(tab_x + @as(f32, @floatFromInt(i)) * tab_w, 6, tab_w - 4, 28);
-        if (ui.ghostButton(bounds, tab[0], active_tab == tab[1], true)) onTabChange(tab[1]);
+        if (ui.ghostButton(bounds, tab[0], workspace.active_tab == tab[1], true)) onTabChange(tab[1]);
     }
-    if (ui.ghostButton(ui.rect(width() - 164, 6, 70, 28), if (active_tab == .none) "Panels" else "Hide / 1", false, true)) {
-        onTabChange(if (active_tab == .none) previous_tab else .none);
-    }
-    if (ui.ghostButton(ui.rect(width() - 88, 6, 76, 28), "Settings", active_tab == .settings, true)) {
-        onTabChange(if (active_tab == .settings) .none else .settings);
+    if (ui.ghostButton(ui.rect(width() - 92, 6, 80, 28), if (workspace.active_tab == .none) "Panel / H" else "Hide / H", false, true)) {
+        togglePanel();
     }
 }
 
 fn contentHeight(tab: Tab) f32 {
     return switch (tab) {
-        .scalar => scalarHeight(ShapeFields),
-        .motion => scalarHeight(MotionFields),
-        .settings => settings_prefix + scalarHeight(SettingsFields) + 138,
-        .color => StudioPanel.colorHeight(),
-        .presets => StudioPanel.presetsHeight(),
-        .inspector => StudioPanel.inspectorHeight(),
-        .scene => scene_prefix + geometry.scene_actions_height + @as(f32, @floatFromInt(Element.all.len)) * geometry.scene_row_height,
-        .audio => audio_content_height,
+        .layers => workspace.layers_content_height,
+        .looks => workspace.looks_content_height,
+        .audio => workspace.audio_content_height,
+        .settings => 464,
         .none => 0,
     };
 }
 
 /// Resolve against current logical UI coordinates before the scene is drawn.
-pub fn hoveredElement() ?Element {
-    if (resize_mode != .none or path_entry) return null;
+pub fn hoveredElement(script: *const ScriptScene) ?Element {
+    if (workspace.resize_mode != .none or workspace.path_entry) return null;
+    if (workspace.active_tab != .layers) return null;
     const view = viewport();
-    const offset = std.math.clamp(scroll, 0, @max(0, contentHeight(active_tab) - view.height));
+    const offset = std.math.clamp(workspace.scroll, 0, @max(0, contentHeight(.layers) - view.height));
     const dragging = if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) fields.active_slider else null;
     if (dragging == null and !rl.IsCursorOnScreen()) return null;
-    return elementAt(active_tab, view, offset, ui.mousePosition(), dragging);
-}
-
-fn elementAt(tab: Tab, view: rl.Rectangle, offset: f32, mouse: rl.Vector2, dragging: ?usize) ?Element {
-    return switch (tab) {
-        .scalar => groupElementAt(ShapeFields, view, offset, mouse, dragging, 0),
-        .motion => groupElementAt(MotionFields, view, offset, mouse, dragging, 0),
-        .color => StudioPanel.colorElementAt(view, offset, mouse, dragging),
-        .inspector => if (rl.CheckCollisionPointRec(mouse, view)) StudioPanel.inspectorElement() else null,
-        .scene => blk: {
-            if (!rl.CheckCollisionPointRec(mouse, view)) break :blk null;
-            if (dragging != null) break :blk null;
-            var y = view.y - offset + scene_prefix + geometry.scene_actions_height;
-            for (Element.all) |layer| {
-                if (rl.CheckCollisionPointRec(mouse, ui.rect(view.x, y, view.width, geometry.scene_card_height))) break :blk layer;
-                y += geometry.scene_row_height;
-            }
-            break :blk null;
-        },
-        .none, .settings, .audio, .presets => null,
-    };
-}
-
-fn groupElementAt(comptime groups: anytype, view: rl.Rectangle, offset: f32, mouse: rl.Vector2, dragging: ?usize, first_id: usize) ?Element {
-    // Drag ownership takes priority even if the pointer leaves the panel.
-    if (dragging) |slider_id| {
-        var id = first_id;
-        inline for (groups) |group| {
-            if (slider_id >= id and slider_id < id + group[1].len) return group[2];
-            id += group[1].len;
-        }
-        return null;
-    }
-    if (!rl.CheckCollisionPointRec(mouse, view)) return null;
-    var y = view.y - offset;
-    inline for (groups) |group| {
-        const group_height: f32 = geometry.group_height + group[1].len * geometry.row_height;
-        if (rl.CheckCollisionPointRec(mouse, ui.rect(view.x, y, view.width, group_height))) return group[2];
-        y += group_height;
-    }
-    return null;
+    return StudioPanel.layersElementAt(script, view, offset, ui.mousePosition(), dragging);
 }
 
 fn drawPanel(script: *ScriptScene, audio: *AudioSession) void {
@@ -319,18 +316,14 @@ fn drawPanel(script: *ScriptScene, audio: *AudioSession) void {
     // A manually shortened panel ends above the player instead of meeting it.
     const full = geometry.panelSize(p.width, 0, width(), height(), config.Interface.show_player);
     if (p.height < full.height) ui.hline(p.x, p.y + p.height - 1, p.width, ui.hairline);
-    const title: [:0]const u8, const subtitle: [:0]const u8 = switch (active_tab) {
-        .scalar => .{ "Shape & texture", "Fine-tune the form of your sound." },
-        .color => .{ "Color palette", "Find a hue for every layer." },
-        .motion => .{ "Motion & response", "Give every beat its own character." },
-        .scene => .{ "Scene studio", "Script your visuals or mix built-in layers." },
-        .settings => .{ "Settings", "Performance, display and workspace." },
-        .audio => .{ "Audio devices", "Choose where your sound comes from." },
-        .presets => .{ "Preset library", "Save, duplicate and revisit your looks." },
-        .inspector => .{ "Layer inspector", "Search, solo and fine-tune a layer." },
+    const title: [:0]const u8, const subtitle: [:0]const u8 = switch (workspace.active_tab) {
+        .layers => .{ "Layers & inspector", "Toggle layers, edit shape, color, post FX and motion." },
+        .looks => .{ "Looks & scenes", "Starters, Lua scenes, saved presets and live cues." },
+        .audio => .{ "Audio & devices", "Volume, live capture sources and playback queue." },
+        .settings => .{ "Settings", "Frame rate, display and interface layout." },
         .none => unreachable,
     };
-    // Photoshop-style tab strip: the active tab opens into the panel body.
+    // Docked tab strip opening into the panel body.
     const strip_h = geometry.panel_header;
     ui.fill(ui.rect(p.x, p.y, p.width - 1, strip_h), ui.well);
     const tab = ui.rect(p.x, p.y, @min(p.width - 1, ui.textWidth(title, 13) + 32), strip_h);
@@ -340,41 +333,37 @@ fn drawPanel(script: *ScriptScene, audio: *AudioSession) void {
     ui.label(title, tab.x + 16, p.y + (strip_h - 13) / 2, 13, ui.text);
     ui.tooltip(tab, subtitle);
     const view = viewport();
-    const content_h = contentHeight(active_tab);
+    const content_h = contentHeight(workspace.active_tab);
     const max_scroll = @max(0, content_h - view.height);
-    scroll = if (std.math.isFinite(scroll)) std.math.clamp(scroll, 0, max_scroll) else 0;
+    workspace.scroll = if (std.math.isFinite(workspace.scroll)) std.math.clamp(workspace.scroll, 0, max_scroll) else 0;
     // The scrollbar is draggable as well as wheel-controlled.
     const track = ui.rect(p.x + p.width - 14, view.y, 8, view.height);
     if (max_scroll > 0 and fields.active_slider == null and ui.hovered(track) and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) {
-        fields.active_slider = 2000;
+        fields.active_slider = fields.scrollbar_id;
         fields.editing = null;
     }
-    if (max_scroll > 0 and fields.active_slider == 2000) {
+    if (max_scroll > 0 and fields.active_slider == fields.scrollbar_id) {
         const thumb_h = @max(24, view.height * view.height / content_h);
         const travel = view.height - thumb_h;
-        if (travel > 0) scroll = std.math.clamp((ui.mousePosition().y - view.y - thumb_h / 2) / travel, 0, 1) * max_scroll;
+        if (travel > 0) workspace.scroll = std.math.clamp((ui.mousePosition().y - view.y - thumb_h / 2) / travel, 0, 1) * max_scroll;
     }
-    ui.beginScissor(view);
-    switch (active_tab) {
-        .scalar => drawScalars(ShapeFields, view, 0),
-        .motion => drawScalars(MotionFields, view, 0),
-        .settings => drawSettings(view),
-        .audio => drawAudioDevices(view, audio),
-        .color => StudioPanel.drawColors(script, view, scroll),
-        .presets => StudioPanel.drawPresets(script, view, scroll),
-        .inspector => StudioPanel.drawInspector(script, view, scroll),
-        .scene => drawScene(view, script),
+    ui.beginScissor(view, workspace.scroll);
+    switch (workspace.active_tab) {
+        .layers => StudioPanel.drawLayers(script, view, workspace.scroll),
+        .looks => StudioPanel.drawLooks(script, view, workspace.scroll),
+        .audio => drawAudioTab(view, audio),
+        .settings => drawSettings(view, script),
         .none => unreachable,
     }
-    rl.EndScissorMode();
+    ui.endScissor();
     if (max_scroll > 0) {
         const thumb_h = @max(24, view.height * view.height / content_h);
-        const lit = fields.active_slider == 2000 or ui.hovered(track);
-        ui.rounded(ui.rect(p.x + p.width - 8, view.y + (view.height - thumb_h) * scroll / max_scroll, 4, thumb_h), 2, if (lit) ui.muted else ui.selection);
+        const lit = fields.active_slider == fields.scrollbar_id or ui.hovered(track);
+        ui.rounded(ui.rect(p.x + p.width - 8, view.y + (view.height - thumb_h) * workspace.scroll / max_scroll, 4, thumb_h), 2, if (lit) ui.muted else ui.selection);
     }
     for (0..2) |i| {
         const offset = @as(f32, @floatFromInt(i)) * 4;
-        rl.DrawLineEx(.{ .x = p.x + p.width - 11 + offset, .y = p.y + p.height - 4 }, .{ .x = p.x + p.width - 4, .y = p.y + p.height - 11 + offset }, 1, if (resize_mode != .none) ui.accent else ui.faint);
+        rl.DrawLineEx(.{ .x = p.x + p.width - 11 + offset, .y = p.y + p.height - 4 }, .{ .x = p.x + p.width - 4, .y = p.y + p.height - 11 + offset }, 1, if (workspace.resize_mode != .none) ui.accent else ui.faint);
     }
 }
 
@@ -382,7 +371,7 @@ fn statusBounds() rl.Rectangle {
     return ui.rect(0, height() - geometry.status_height, width(), geometry.status_height);
 }
 
-/// History, hints and workspace facts, laid out like an editor's status bar.
+/// History, quick cues, hints and workspace facts.
 fn drawStatusBar(audio: *AudioSession, script: *ScriptScene) void {
     const bar = statusBounds();
     ui.fill(bar, ui.surface);
@@ -400,12 +389,36 @@ fn drawStatusBar(audio: *AudioSession, script: *ScriptScene) void {
         State.history.redo(script);
     }
     ui.vline(102, y + 2, h - 4, ui.divider);
+
+    // Quick clickable live cue launchers whenever any cue is assigned.
+    var left_x: f32 = 110;
+    var any_cue = false;
+    for (Presets.store.cues) |cue| if (cue != null) {
+        any_cue = true;
+        break;
+    };
+    if (any_cue) {
+        const cue_labels = [Presets.cue_count][:0]const u8{ "F1", "F2", "F3", "F4" };
+        for (Presets.store.cues, cue_labels) |assignment, cue_label| {
+            const pill = ui.rect(left_x, y, 26, h);
+            const active = assignment != null;
+            const selected = active and StudioPanel.state.selected_preset == assignment;
+            if (ui.ghostButton(pill, cue_label, selected, active)) {
+                if (!StudioPanel.loadPreset(script, assignment.?)) State.history.notice = "Cue unavailable. Current look kept.";
+            }
+            if (assignment) |idx| ui.tooltip(pill, Presets.store.items[idx].name());
+            left_x += 28;
+        }
+        ui.vline(left_x + 2, y + 2, h - 4, ui.divider);
+        left_x += 12;
+    }
+
     // Segments are placed from the right edge; the hint takes what is left.
     var right = bar.width - 8;
     if (@import("core/Performance.zig").supported and !@import("core/desktop_pet.zig").enabled) {
         right -= 66;
         const bounds = ui.rect(right, y, 66, h);
-        if (ui.ghostButton(bounds, "Present", false, true)) performance_requested = true;
+        if (ui.ghostButton(bounds, "Present", false, true)) workspace.performance_requested = true;
         ui.tooltip(bounds, "F11 Present / Esc Return / B Blackout / 1-4 Cues");
         right -= 8;
     }
@@ -423,44 +436,104 @@ fn drawStatusBar(audio: *AudioSession, script: *ScriptScene) void {
             std.mem.printSentinel(&buffers[1], "Lua  \u{b7}  {s}", .{script.name()}, 0) catch ""
         else if (script.runtime != null)
             std.mem.printSentinel(&buffers[1], "Lua overlay  \u{b7}  {d} of {d} layers", .{ shown, Element.all.len }, 0) catch ""
+        else if (Element.solo) |solo|
+            std.mem.printSentinel(&buffers[1], "Solo  \u{b7}  {s}", .{solo.info().short}, 0) catch ""
         else
             std.mem.printSentinel(&buffers[1], "{d} of {d} layers visible", .{ shown, Element.all.len }, 0) catch "",
     };
     for (segments) |segment| {
         const w = ui.textWidth(segment, 12);
-        if (right - w - 24 < 260) break;
+        if (right - w - 24 < left_x + 120) break;
         right -= w;
         ui.label(segment, right, bar.y + 6, 12, ui.muted);
         right -= 12;
         ui.vline(right, y + 2, h - 4, ui.divider);
         right -= 12;
     }
-    var hint: [256]u8 = undefined;
-    const message = if (State.history.notice.len > 0) State.history.notice else "Right-click a control to reset it";
-    ui.label(ui.fitted(message, 12, right - 114, &hint), 112, bar.y + 6, 12, ui.muted);
+    if (right > left_x + 24) {
+        var hint: [256]u8 = undefined;
+        const message = if (State.history.notice.len > 0) State.history.notice else "Right-click any control to reset";
+        ui.label(ui.fitted(message, 12, right - left_x - 8, &hint), left_x, bar.y + 6, 12, ui.muted);
+    }
 }
 
-fn drawAudioDevices(view: rl.Rectangle, audio: *AudioSession) void {
-    const top = view.y - scroll;
+fn audioContentHeight(audio: *const AudioSession) f32 {
+    var h: f32 = 86; // Output volume
+    h += 214 + @as(f32, @floatFromInt(audio.capture_devices.count)) * 36; // Capture devices
+    if (audio.queueLen() > 1) {
+        h += 48 + @as(f32, @floatFromInt(audio.queueLen())) * 32;
+    }
+    return h + 16;
+}
+
+fn drawAudioTab(view: rl.Rectangle, audio: *AudioSession) void {
+    var y = view.y - workspace.scroll;
+    groupHeading("Output", view, y, 0);
+    y += geometry.group_height;
+    fields.field(fields.audio_base, "Master volume", &config.Audio.volume, .{ 0, 1 }, view, y, false);
+    y += geometry.row_height + 12;
+
     const live = audio.captureActive();
     const supported = builtin.os.tag != .emscripten;
     const capture = @import("audio/capture.zig");
-    const enabled = supported and !live and fields.active_slider == null;
-    groupHeading("Capture source", view, top, 0);
+    const enabled = supported and fields.active_slider == null;
+    groupHeading("Live capture source", view, y, 0);
     const half = (view.width - 8) / 2;
-    if (ui.button(ui.rect(view.x, top + 38, half, 30), "System audio", audio.selected_capture_mode == .system, enabled and buttonVisible(top + 38, view))) audio.selectCaptureMode(.system);
-    if (ui.button(ui.rect(view.x + half + 8, top + 38, half, 30), "Input", audio.selected_capture_mode == .input, enabled and buttonVisible(top + 38, view))) audio.selectCaptureMode(.input);
-    const hint: [:0]const u8 = if (!supported) "Live capture requires the native app." else if (live) "Stop capture to change the source." else if (audio.selected_capture_mode == .input) "Choose a microphone or audio input." else if (builtin.os.tag == .macos) "Choose a loopback input (e.g. BlackHole)." else if (builtin.os.tag == .windows) "Choose the output you want to capture." else "Choose a system-audio monitor input.";
-    ui.label(hint, view.x + 4, top + 78, 11, ui.muted);
-    if (ui.button(ui.rect(view.x, top + 102, view.width, 30), "Refresh devices", false, supported and fields.active_slider == null and buttonVisible(top + 102, view))) audio.refreshCaptureDevices();
+    if (ui.button(ui.rect(view.x, y + 36, half, 30), "System audio", audio.selected_capture_mode == .system, enabled and ui.overlapsView(view, y + 36, 30))) {
+        audio.selectCaptureMode(.system);
+    }
+    if (ui.button(ui.rect(view.x + half + 8, y + 36, half, 30), "Input", audio.selected_capture_mode == .input, enabled and ui.overlapsView(view, y + 36, 30))) {
+        audio.selectCaptureMode(.input);
+    }
+    const hint: [:0]const u8 = if (!supported)
+        "Live capture requires the native app."
+    else if (live)
+        "Live: selecting a source switches immediately."
+    else if (audio.selected_capture_mode == .input)
+        "Choose a microphone or audio interface input."
+    else if (builtin.os.tag == .macos)
+        "Choose a loopback input (e.g. BlackHole)."
+    else if (builtin.os.tag == .windows)
+        "Choose the output you want to capture."
+    else
+        "Choose a system-audio monitor input.";
+    ui.label(hint, view.x + 4, y + 74, 11, if (live) ui.accent else ui.muted);
+    if (ui.button(ui.rect(view.x, y + 96, view.width, 30), "Refresh devices", false, enabled and ui.overlapsView(view, y + 96, 30))) audio.refreshCaptureDevices();
     const selected = audio.selectedCaptureDevice();
-    ui.label(if (selected == -2) "Selected device disconnected. Choose another." else if (audio.capture_devices.count == 0) "No devices found. Connect one and refresh." else "Selection is kept until you close the app.", view.x + 4, top + 140, 11, if (selected == -2) ui.warning else ui.muted);
+    ui.label(if (selected == -2) "Selected device disconnected. Choose another." else if (audio.capture_devices.count == 0) "No devices found. Connect one and refresh." else "Selection is kept for this session.", view.x + 4, y + 134, 11, if (selected == -2) ui.warning else ui.muted);
     const automatic: [:0]const u8 = if (audio.selected_capture_mode == capture.Mode.input) "Default input" else "Automatic system audio";
-    if (radioRow(ui.rect(view.x, top + 166, view.width, 30), automatic, selected == -1, enabled and buttonVisible(top + 166, view))) audio.selectCaptureDevice(-1);
+    if (radioRow(ui.rect(view.x, y + 158, view.width, 30), automatic, selected == -1, enabled and ui.overlapsView(view, y + 158, 30))) {
+        audio.selectCaptureDevice(-1);
+    }
+    y += 196;
     for (0..audio.capture_devices.count) |index| {
-        const y = top + 204 + @as(f32, @floatFromInt(index)) * 38;
-        if (radioRow(ui.rect(view.x, y, view.width, 30), audio.capture_devices.name(index), selected == @as(i32, @intCast(index)), enabled and buttonVisible(y, view))) {
+        if (radioRow(ui.rect(view.x, y, view.width, 30), audio.capture_devices.name(index), selected == @as(i32, @intCast(index)), enabled and ui.overlapsView(view, y, 30))) {
             audio.selectCaptureDevice(@intCast(index));
+        }
+        y += 36;
+    }
+
+    if (audio.queueLen() > 1) {
+        y += 14;
+        groupHeading("Track queue", view, y, 0);
+        y += 34;
+        for (0..audio.queueLen()) |index| {
+            const row = ui.rect(view.x, y, view.width, 28);
+            const shown = ui.overlapsView(view, y, 28);
+            const current = index == audio.queueIndex() and !live;
+            const over = shown and ui.hovered(row);
+            ui.rowFill(row, current, over);
+            var raw_buf: [256]u8 = undefined;
+            var fit_buf: [256]u8 = undefined;
+            const name = audio.queueNameAt(index) orelse "Track";
+            const raw = std.mem.printSentinel(&raw_buf, "{d}. {s}", .{ index + 1, name }, 0) catch "Track";
+            ui.label(ui.fitted(raw, 12, row.width - 16, &fit_buf), row.x + 8, row.y + 8, 12, if (current) ui.accent else ui.text);
+            if (over) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
+            if (ui.activate(row, raw, shown)) {
+                audio.selectTrack(index);
+                break;
+            }
+            y += 32;
         }
     }
 }
@@ -483,72 +556,73 @@ fn radioRow(bounds: rl.Rectangle, value: [:0]const u8, chosen: bool, enabled: bo
     return ui.activate(bounds, value, enabled);
 }
 
-fn buttonVisible(y: f32, view: rl.Rectangle) bool {
-    return y >= view.y and y + 30 <= view.y + view.height;
-}
+fn drawSettings(view: rl.Rectangle, script: *ScriptScene) void {
+    var y = view.y - workspace.scroll;
+    if (ui.button(ui.rect(view.x, y, view.width, 32), "Reset all settings", false, ui.overlapsView(view, y, 32))) {
+        workspace.settings_reset_requested = true;
+    }
+    ui.label("Restores defaults. Keeps saved presets and swatches.", view.x + 4, y + 40, 11, ui.muted);
+    y += 64;
 
-const ScalarGroup = struct { [:0]const u8, []const controls.Scalar, ?Element };
-const ShapeFields = [_]ScalarGroup{
-    .{ "Waveform lines", &config.Visualizer.WaveFormLine.Scalars, .wave_lines },
-    .{ "Waveform bars", &config.Visualizer.WaveFormBar.Scalars, .wave_bars },
-    .{ "3D bubble", &config.Visualizer.Bubble.Scalars, .bubble },
-    .{ "Texture & background", &config.Shader.Scalars, null },
-    .{ "Marbling", &config.Marbling.Scalars, .marbling },
-};
-const MotionFields = [_]ScalarGroup{
-    .{ "Energy & envelope", &config.Motion.Scalars, null },
-    .{ "Audio response", &config.Audio.Scalars, null },
-    .{ "Spectrum", &config.Visualizer.Spectrum.Scalars, .spectrum },
-    .{ "Frequency halo", &config.Visualizer.Halo.Scalars, .halo },
-};
-const SettingsFields = [_]ScalarGroup{
-    .{ "Window", &config.Window.Scalars, null },
-    .{ "Background & audio", &.{
-        .{ "Background opacity", &config.Shader.alpha_factor, .{ 0, 1 } },
-        .{ "Master volume", &config.Audio.volume, .{ 0, 1 } },
-    }, null },
-};
-const settings_reset_height: f32 = 64;
-const settings_prefix: f32 = settings_reset_height + 208;
-
-fn drawSettings(view: rl.Rectangle) void {
-    const reset_y = view.y - scroll;
-    if (ui.button(ui.rect(view.x, reset_y, view.width, 32), "Reset all settings", false, reset_y >= view.y and reset_y + 32 <= view.y + view.height)) settings_reset_requested = true;
-    ui.label("Restores defaults. Keeps saved presets and swatches.", view.x + 4, reset_y + 40, 11, ui.muted);
-    const top = reset_y + settings_reset_height;
-    groupHeading("Frame rate limit", view, top, 0);
+    // Single unified FPS control: preset chips + compact custom numeric entry.
+    const fps_locked = State.locked(&config.Window.fps_limit, script);
+    groupHeading("Frame rate limit", view, y, 70);
+    fields.compactNumberBox(
+        fields.settings_base,
+        ui.rect(view.x + view.width - 64, y + 2, 64, 24),
+        &config.Window.fps_limit,
+        .{ 0, 360 },
+        ui.overlapsView(view, y + 2, 24),
+        fps_locked,
+        "Custom FPS limit (0 = unlimited)",
+    );
     const presets = [_]f32{ 0, 30, 60, 120, 144, 240 };
     for (presets, 0..) |fps, index| {
         const x = view.x + @as(f32, @floatFromInt(index % 3)) * (view.width + 6) / 3;
-        const y = top + 38 + @as(f32, @floatFromInt(index / 3)) * 36;
+        const py = y + 36 + @as(f32, @floatFromInt(index / 3)) * 36;
         var buffer: [16]u8 = undefined;
         const label = if (fps == 0) "Unlimited" else std.mem.printSentinel(&buffer, "{d:.0} FPS", .{fps}, 0) catch unreachable;
-        if (ui.button(ui.rect(x, y, (view.width - 12) / 3, 30), label, config.Window.fps_limit == fps, y >= view.y and y + 30 <= view.y + view.height)) {
+        if (ui.button(ui.rect(x, py, (view.width - 12) / 3, 30), label, config.Window.fps_limit == fps, !fps_locked and ui.overlapsView(view, py, 30))) {
             config.Window.fps_limit = fps;
             fields.editing = null;
         }
     }
-    groupHeading("Interface size", view, top + 112, 0);
+    y += 114;
+
+    groupHeading("Interface size", view, y, 0);
     for ([_]f32{ 75, 100, 125, 150 }, 0..) |percent, index| {
         const x = view.x + @as(f32, @floatFromInt(index)) * (view.width + 6) / 4;
-        const y = top + 150;
+        const py = y + 34;
         var buffer: [16]u8 = undefined;
         const label = std.mem.printSentinel(&buffer, "{d:.0}%", .{percent}, 0) catch unreachable;
-        if (ui.button(ui.rect(x, y, (view.width - 18) / 4, 30), label, config.Interface.scale_percent == percent, y >= view.y and y + 30 <= view.y + view.height)) {
+        if (ui.button(ui.rect(x, py, (view.width - 18) / 4, 30), label, config.Interface.scale_percent == percent, ui.overlapsView(view, py, 30))) {
             config.Interface.scale_percent = percent;
             fields.editing = null;
         }
     }
-    ui.label("Automatically fits smaller windows", view.x + 4, top + 186, 11, ui.muted);
-    drawScalars(SettingsFields, view, settings_prefix);
-    const bottom = reset_y + settings_prefix + scalarHeight(SettingsFields);
-    if (ui.checkbox(ui.rect(view.x, bottom, view.width, 32), "FPS counter", config.Interface.show_fps, bottom >= view.y and bottom + 32 <= view.y + view.height)) config.Interface.show_fps = !config.Interface.show_fps;
-    if (ui.checkbox(ui.rect(view.x, bottom + 42, view.width, 32), if (builtin.os.tag == .emscripten) "Always on top (native only)" else "Always on top", config.Window.always_on_top, builtin.os.tag != .emscripten and bottom + 42 >= view.y and bottom + 74 <= view.y + view.height)) config.Window.always_on_top = !config.Window.always_on_top;
-    if (ui.button(ui.rect(view.x, bottom + 84, view.width, 32), "Reset UI size and panel", false, bottom + 84 >= view.y and bottom + 116 <= view.y + view.height)) {
+    ui.label("Automatically fits smaller windows", view.x + 4, y + 70, 11, ui.muted);
+    y += 92;
+
+    groupHeading("Window", view, y, 50);
+    if (ui.ghostButton(ui.rect(view.x + view.width - 50, y + 3, 50, 22), "Reset", false, ui.overlapsView(view, y + 3, 22))) {
+        fields.editing = null;
+        State.reset(&config.Window.opacity, script);
+    }
+    y += geometry.group_height;
+    fields.field(fields.settings_base + 1, "Window opacity", &config.Window.opacity, .{ 0.15, 1.0 }, view, y, false);
+    y += geometry.row_height + 6;
+
+    if (ui.checkbox(ui.rect(view.x, y, view.width, 32), "FPS counter", config.Interface.show_fps, ui.overlapsView(view, y, 32))) {
+        config.Interface.show_fps = !config.Interface.show_fps;
+    }
+    if (ui.checkbox(ui.rect(view.x, y + 38, view.width, 32), if (builtin.os.tag == .emscripten) "Always on top (native only)" else "Always on top", config.Window.always_on_top, builtin.os.tag != .emscripten and ui.overlapsView(view, y + 38, 32))) {
+        config.Window.always_on_top = !config.Window.always_on_top;
+    }
+    if (ui.button(ui.rect(view.x, y + 80, view.width, 32), "Reset UI size and panel", false, ui.overlapsView(view, y + 80, 32))) {
         config.Interface.scale_percent = 100;
         config.Interface.panel_width = 320;
         config.Interface.panel_height = 0;
-        scroll = 0;
+        workspace.scroll = 0;
         fields.editing = null;
     }
 }
@@ -561,23 +635,23 @@ fn resizeModeAt(p: rl.Rectangle, mouse: rl.Vector2) ResizeMode {
 }
 
 fn resizePanel() void {
-    if (active_tab == .none) return;
+    if (workspace.active_tab == .none) return;
     const p = panel();
     const mouse = ui.mousePosition();
     const hover_mode = resizeModeAt(p, mouse);
     if (hover_mode != .none and fields.active_slider == null and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) {
-        resize_mode = hover_mode;
-        fields.active_slider = resize_id;
+        workspace.resize_mode = hover_mode;
+        fields.active_slider = fields.resize_id;
         fields.editing = null;
-        resize_origin = mouse;
-        resize_size = .{ .width = p.width, .height = p.height };
+        workspace.resize_origin = mouse;
+        workspace.resize_size = .{ .width = p.width, .height = p.height };
     }
-    if (resize_mode != .none and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
-        const size = geometry.panelSize(resize_size.width + mouse.x - resize_origin.x, resize_size.height + mouse.y - resize_origin.y, width(), height(), config.Interface.show_player);
-        if (resize_mode == .width or resize_mode == .both) config.Interface.panel_width = size.width;
-        if (resize_mode == .height or resize_mode == .both) config.Interface.panel_height = size.height;
+    if (workspace.resize_mode != .none and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
+        const size = geometry.panelSize(workspace.resize_size.width + mouse.x - workspace.resize_origin.x, workspace.resize_size.height + mouse.y - workspace.resize_origin.y, width(), height(), config.Interface.show_player);
+        if (workspace.resize_mode == .width or workspace.resize_mode == .both) config.Interface.panel_width = size.width;
+        if (workspace.resize_mode == .height or workspace.resize_mode == .both) config.Interface.panel_height = size.height;
     }
-    const cursor_mode = if (resize_mode != .none) resize_mode else if (fields.active_slider == null) hover_mode else .none;
+    const cursor_mode = if (workspace.resize_mode != .none) workspace.resize_mode else if (fields.active_slider == null) hover_mode else .none;
     switch (cursor_mode) {
         .width => ui.requestCursor(rl.MOUSE_CURSOR_RESIZE_EW),
         .height => ui.requestCursor(rl.MOUSE_CURSOR_RESIZE_NS),
@@ -586,99 +660,27 @@ fn resizePanel() void {
     }
 }
 
-fn scalarHeight(comptime groups: anytype) f32 {
-    comptime var total: f32 = 0;
-    inline for (groups) |group| total += geometry.group_height + group[1].len * geometry.row_height;
-    return total;
-}
 /// `reserve` leaves room at the right for an inline action such as Reset.
 fn groupHeading(name: [:0]const u8, view: rl.Rectangle, y: f32, reserve: f32) void {
     ui.heading(name, view.x + 4, y + 8, view.width - 4 - (if (reserve > 0) reserve + 8 else 4));
 }
-fn drawScalars(comptime groups: anytype, view: rl.Rectangle, offset: f32) void {
-    var y = view.y - scroll + offset;
-    var id: usize = 0;
-    inline for (groups) |group| {
-        groupHeading(group[0], view, y, 50);
-        if (ui.ghostButton(ui.rect(view.x + view.width - 50, y + 3, 50, 22), "Reset", false, y >= view.y and y + 24 <= view.y + view.height)) {
-            if (fields.script) |script| for (group[1]) |scalar| State.reset(scalar[1], script);
-        }
-        y += geometry.group_height;
-        inline for (group[1]) |scalar| {
-            fields.field(id, scalar[0], scalar[1], .{ @floatCast(scalar[2][0]), @floatCast(scalar[2][1]) }, view, y, false);
-            y += geometry.row_height;
-            id += 1;
-        }
-    }
-}
-
-fn isLayerOwned(pointer: *bool, script: *const ScriptScene) bool {
-    const settings = @import("scripting/settings.zig");
-    for (settings.entries, script.owned) |entry, owned| {
-        if (entry.target == .boolean and entry.target.boolean == pointer and owned) return true;
-    }
-    return false;
-}
-
-fn setLayerVisibility(pointer: *bool, value: bool, script: *const ScriptScene) void {
-    if (isLayerOwned(pointer, script)) return;
-    pointer.* = value;
-}
-
-fn drawScene(view: rl.Rectangle, script: *ScriptScene) void {
-    ScriptPanel.draw(script, view, scroll);
-    var y = view.y - scroll + scene_prefix;
-    const actions_enabled = y >= view.y and y + 36 <= view.y + view.height;
-    groupHeading("Built-in layers", view, y + 2, 136);
-    if (ui.ghostButton(ui.rect(view.x + view.width - 136, y + 5, 66, 24), "Show all", false, actions_enabled)) {
-        for (Element.all) |layer| setLayerVisibility(layer.enabled(), true, script);
-    }
-    if (ui.ghostButton(ui.rect(view.x + view.width - 66, y + 5, 66, 24), "Hide all", false, actions_enabled)) {
-        for (Element.all) |layer| setLayerVisibility(layer.enabled(), false, script);
-    }
-    y += geometry.scene_actions_height;
-    // Rows read like an editor's layers list: visibility first, then the name.
-    for (Element.all, 0..) |layer, i| {
-        const info = layer.info();
-        const shown = layer.enabled().*;
-        const bounds = ui.rect(view.x, y, view.width, geometry.scene_card_height);
-        const visible = y >= view.y and y + geometry.scene_card_height <= view.y + view.height;
-        const body = ui.rect(bounds.x + 40, bounds.y, bounds.width - 40, bounds.height);
-        const over = visible and ui.hovered(bounds);
-        ui.rowFill(bounds, false, over);
-        if (i + 1 < Element.all.len) ui.hline(view.x + 8, y + geometry.scene_card_height + 4, view.width - 16, ui.divider);
-        const eye = ui.rect(bounds.x + 6, bounds.y + 15, 28, 28);
-        const owned = isLayerOwned(layer.enabled(), script);
-        const eye_tip: [:0]const u8 = if (owned) "Controlled by the active Lua scene" else "Show or hide this layer";
-        if (ui.iconButton(eye, if (shown) .eye else .eye_off, eye_tip, false, visible and !owned)) setLayerVisibility(layer.enabled(), !shown, script);
-        ui.label(info.title, body.x + 4, y + 11, 14, if (shown) ui.text else ui.muted);
-        ui.label(info.summary, body.x + 4, y + 32, 11, ui.muted);
-        ui.icon(.chevron_right, .{ .x = bounds.x + bounds.width - 16, .y = y + geometry.scene_card_height / 2 }, if (over) ui.text else ui.faint);
-        if (visible and ui.hovered(body)) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
-        if (ui.activate(body, info.title, visible)) {
-            StudioPanel.selectLayer(layer);
-            onTabChange(.inspector);
-        }
-        y += geometry.scene_row_height;
-    }
-}
 
 pub fn onSwipe(dir: Direction, amount: f32) void {
-    if (path_entry) return;
-    applyScroll(dir, amount, active_tab != .none and ui.hovered(panel()));
+    if (workspace.path_entry) return;
+    applyScroll(dir, amount, workspace.active_tab != .none and ui.hovered(panel()));
 }
 
 fn applyScroll(dir: Direction, amount: f32, pointer_over_panel: bool) void {
     if (dir == .vertical and amount != 0 and pointer_over_panel and fields.active_slider == null) {
         fields.editing = null;
-        scroll -= amount * 28;
+        workspace.scroll -= amount * 28;
     }
 }
 
 /// Left edge of the scene viewport in logical UI coordinates: right of the
 /// open side panel, or the window edge when it is hidden.
 pub fn sceneLeft() f32 {
-    if (active_tab == .none) return 0;
+    if (workspace.active_tab == .none) return 0;
     const p = panel();
     return p.x + p.width;
 }
@@ -700,87 +702,92 @@ fn fitBounds() rl.Rectangle {
     return ui.rect(width() - 96, geometry.panel_top + 10, 84, 26);
 }
 
+pub const cueShortcuts = StudioPanel.cueShortcuts;
+
+pub fn editorShortcuts(script: *ScriptScene) void {
+    if (editingValue()) return;
+    cueShortcuts(script, false);
+    if (workspace.active_tab != .none) {
+        if (rl.IsKeyPressed(rl.KEY_PAGE_DOWN)) workspace.scroll += viewport().height * 0.75;
+        if (rl.IsKeyPressed(rl.KEY_PAGE_UP)) workspace.scroll -= viewport().height * 0.75;
+    }
+    const command = rl.IsKeyDown(rl.KEY_LEFT_CONTROL) or rl.IsKeyDown(rl.KEY_RIGHT_CONTROL) or rl.IsKeyDown(rl.KEY_LEFT_SUPER) or rl.IsKeyDown(rl.KEY_RIGHT_SUPER);
+    if (!command) return;
+    const shift = rl.IsKeyDown(rl.KEY_LEFT_SHIFT) or rl.IsKeyDown(rl.KEY_RIGHT_SHIFT);
+    if (rl.IsKeyPressed(rl.KEY_Z)) {
+        if (shift) State.history.redo(script) else State.history.undo(script);
+    } else if (rl.IsKeyPressed(rl.KEY_Y)) State.history.redo(script);
+}
+
 test "idle wheel input preserves numeric editing and only panel scrolling consumes it" {
-    const original_scroll = scroll;
+    const original = workspace;
     const original_editing = fields.editing;
     const original_slider = fields.active_slider;
     defer {
-        scroll = original_scroll;
+        workspace = original;
         fields.editing = original_editing;
         fields.active_slider = original_slider;
     }
-    scroll = 80;
+    workspace.scroll = 80;
     fields.editing = 2;
     fields.active_slider = null;
     applyScroll(.vertical, 0, true);
     try std.testing.expectEqual(@as(?usize, 2), fields.editing);
     applyScroll(.vertical, 1, false);
     applyScroll(.horizontal, 1, true);
-    try std.testing.expectEqual(@as(f32, 80), scroll);
+    try std.testing.expectEqual(@as(f32, 80), workspace.scroll);
     try std.testing.expectEqual(@as(?usize, 2), fields.editing);
     fields.active_slider = 2;
     applyScroll(.vertical, 1, true);
-    try std.testing.expectEqual(@as(f32, 80), scroll);
+    try std.testing.expectEqual(@as(f32, 80), workspace.scroll);
     fields.active_slider = null;
     applyScroll(.vertical, 1, true);
-    try std.testing.expectEqual(@as(f32, 52), scroll);
+    try std.testing.expectEqual(@as(f32, 52), workspace.scroll);
     try std.testing.expectEqual(@as(?usize, null), fields.editing);
 }
 
 test "tab navigation restores scroll position and releases field editing" {
-    const original_tab = active_tab;
-    const original_scroll = scroll;
-    const original_saved = saved_scroll;
+    const original = workspace;
     const original_editing = fields.editing;
     const original_slider = fields.active_slider;
     defer {
-        active_tab = original_tab;
-        scroll = original_scroll;
-        saved_scroll = original_saved;
+        workspace = original;
         fields.editing = original_editing;
         fields.active_slider = original_slider;
     }
-    active_tab = .scalar;
-    saved_scroll = @splat(0);
-    scroll = 120;
+    workspace = .{};
+    workspace.active_tab = .layers;
+    workspace.scroll = 120;
     fields.editing = 3;
     fields.active_slider = 4;
-    onTabChange(.motion);
-    try std.testing.expectEqual(@as(f32, 0), scroll);
+    onTabChange(.looks);
+    try std.testing.expectEqual(@as(f32, 0), workspace.scroll);
     try std.testing.expectEqual(@as(?usize, null), fields.editing);
     try std.testing.expectEqual(@as(?usize, null), fields.active_slider);
-    scroll = 48;
-    onTabChange(.scalar);
-    try std.testing.expectEqual(@as(f32, 120), scroll);
-    onTabChange(.motion);
-    try std.testing.expectEqual(@as(f32, 48), scroll);
-}
+    workspace.scroll = 48;
+    onTabChange(.layers);
+    try std.testing.expectEqual(@as(f32, 120), workspace.scroll);
+    onTabChange(.looks);
+    try std.testing.expectEqual(@as(f32, 48), workspace.scroll);
+    togglePanel();
+    try std.testing.expectEqual(Tab.none, workspace.active_tab);
+    togglePanel();
+    try std.testing.expectEqual(Tab.looks, workspace.active_tab);
 
-test "hover selects the current scrolled group without leaking through clipped UI" {
-    const view = ui.rect(10, 100, 300, 300);
-    try std.testing.expectEqual(@as(?Element, .wave_lines), elementAt(.scalar, view, 0, .{ .x = 30, .y = 110 }, null));
-    try std.testing.expectEqual(@as(?Element, .wave_bars), elementAt(.scalar, view, 0, .{ .x = 30, .y = 220 }, null));
-    try std.testing.expectEqual(@as(?Element, .bubble), elementAt(.scalar, view, 236, .{ .x = 30, .y = 110 }, null));
-    try std.testing.expectEqual(@as(?Element, .halo), elementAt(.color, view, 478, .{ .x = 30, .y = 110 }, null));
-    try std.testing.expectEqual(@as(?Element, .spectrum), elementAt(.motion, view, 412, .{ .x = 30, .y = 110 }, null));
-    try std.testing.expectEqual(@as(?Element, null), elementAt(.motion, view, 0, .{ .x = 30, .y = 110 }, null));
-    try std.testing.expectEqual(@as(?Element, null), elementAt(.scalar, view, 530, .{ .x = 30, .y = 110 }, null));
-    try std.testing.expectEqual(@as(?Element, .marbling), elementAt(.scalar, view, 692, .{ .x = 30, .y = 110 }, null));
-    try std.testing.expectEqual(@as(?Element, null), elementAt(.scalar, view, 0, .{ .x = 30, .y = 90 }, null));
-    try std.testing.expectEqual(@as(?Element, null), elementAt(.scalar, view, 0, .{ .x = 30, .y = 410 }, null));
-    try std.testing.expectEqual(@as(?Element, null), elementAt(.scalar, view, 0, .{ .x = 400, .y = 110 }, null));
-}
+    // Toggling Devices from a tab returns to that tab without breaking togglePanel.
+    toggleDevices();
+    try std.testing.expectEqual(Tab.audio, workspace.active_tab);
+    togglePanel();
+    try std.testing.expectEqual(Tab.none, workspace.active_tab);
+    togglePanel();
+    try std.testing.expectEqual(Tab.audio, workspace.active_tab);
 
-test "scene hover excludes bulk actions and drag focus follows its owner" {
-    const view = ui.rect(10, 100, 300, 300);
-    try std.testing.expectEqual(@as(?Element, null), elementAt(.scene, view, 0, .{ .x = 30, .y = 120 }, null));
-    try std.testing.expectEqual(@as(?Element, .wave_lines), elementAt(.scene, view, 0, .{ .x = 30, .y = 160 }, null));
-    try std.testing.expectEqual(@as(?Element, null), elementAt(.scene, view, 0, .{ .x = 30, .y = 200 }, null));
-    try std.testing.expectEqual(@as(?Element, .wave_bars), elementAt(.scene, view, 0, .{ .x = 30, .y = 230 }, null));
-    try std.testing.expectEqual(@as(?Element, .wave_lines), elementAt(.scalar, view, 0, .{ .x = 900, .y = 600 }, 0));
-    try std.testing.expectEqual(@as(?Element, .wave_lines), elementAt(.color, view, 0, .{ .x = 900, .y = 600 }, 100));
-    try std.testing.expectEqual(@as(?Element, null), elementAt(.scalar, view, 0, .{ .x = 30, .y = 110 }, 1001));
-    try std.testing.expectEqual(@as(?Element, null), elementAt(.none, view, 0, .{ .x = 30, .y = 110 }, 0));
+    // Toggling Devices from hidden (.none) restores hidden (.none) on second click.
+    onTabChange(.none);
+    toggleDevices();
+    try std.testing.expectEqual(Tab.audio, workspace.active_tab);
+    toggleDevices();
+    try std.testing.expectEqual(Tab.none, workspace.active_tab);
 }
 
 test "panel resize grip includes its visible corner and excludes the scrollbar" {
@@ -792,41 +799,14 @@ test "panel resize grip includes its visible corner and excludes the scrollbar" 
     try std.testing.expectEqual(ResizeMode.none, resizeModeAt(p, .{ .x = 100, .y = 300 }));
 }
 
-test "script controls do not highlight built-in scene layers" {
-    const previous_prefix = scene_prefix;
-    defer scene_prefix = previous_prefix;
-    scene_prefix = 416;
-    const view = ui.rect(20, 100, 300, 300);
-    try std.testing.expectEqual(@as(?Element, null), elementAt(.scene, view, 0, .{ .x = 30, .y = 160 }, null));
-    try std.testing.expectEqual(@as(?Element, .wave_lines), elementAt(.scene, view, 416, .{ .x = 30, .y = 160 }, null));
-    try std.testing.expectEqual(@as(?Element, null), elementAt(.scene, view, 416, .{ .x = 30, .y = 160 }, 4000));
-}
-
 test "the scene viewport starts right of the open panel and at the edge when hidden" {
-    const original_tab = active_tab;
-    defer active_tab = original_tab;
-    active_tab = .none;
+    const original = workspace;
+    defer workspace = original;
+    workspace.active_tab = .none;
     try std.testing.expectEqual(@as(f32, 0), sceneLeft());
-    for ([_]Tab{ .scalar, .settings }) |tab| {
-        active_tab = tab;
+    for ([_]Tab{ .layers, .looks, .audio, .settings }) |tab| {
+        workspace.active_tab = tab;
         const p = panel();
         try std.testing.expectEqual(p.x + p.width, sceneLeft());
     }
-}
-
-pub const cueShortcuts = StudioPanel.cueShortcuts;
-
-pub fn editorShortcuts(script: *ScriptScene) void {
-    if (editingValue()) return;
-    cueShortcuts(script, false);
-    if (active_tab != .none) {
-        if (rl.IsKeyPressed(rl.KEY_PAGE_DOWN)) scroll += viewport().height * 0.75;
-        if (rl.IsKeyPressed(rl.KEY_PAGE_UP)) scroll -= viewport().height * 0.75;
-    }
-    const command = rl.IsKeyDown(rl.KEY_LEFT_CONTROL) or rl.IsKeyDown(rl.KEY_RIGHT_CONTROL) or rl.IsKeyDown(rl.KEY_LEFT_SUPER) or rl.IsKeyDown(rl.KEY_RIGHT_SUPER);
-    if (!command) return;
-    const shift = rl.IsKeyDown(rl.KEY_LEFT_SHIFT) or rl.IsKeyDown(rl.KEY_RIGHT_SHIFT);
-    if (rl.IsKeyPressed(rl.KEY_Z)) {
-        if (shift) State.history.redo(script) else State.history.undo(script);
-    } else if (rl.IsKeyPressed(rl.KEY_Y)) State.history.redo(script);
 }

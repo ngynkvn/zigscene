@@ -6,8 +6,8 @@ const Layer = @import("../graphics/layer.zig").Layer;
 const settings = @import("../scripting/settings.zig");
 
 pub const Kind = enum { calm, pulse, sculpture };
-pub const descriptions = [_][:0]const u8{ "A quiet halo and a soft spectrum", "Violet waves with a trailing glow", "A warm, slowly turning sculpture" };
-pub const names = [_][:0]const u8{ "Calm", "Pulse", "Sculpture" };
+pub const descriptions = [_][:0]const u8{ "A quiet halo and a soft spectrum", "Violet waves with a trailing glow", "A warm, slowly turning 3D bubble" };
+pub const names = [_][:0]const u8{ "Calm", "Pulse", "Bubble Sculpture" };
 
 fn set(look: *Presets.Preset, name: []const u8, value: f64) void {
     look.values[settings.find(name) orelse unreachable] = value;

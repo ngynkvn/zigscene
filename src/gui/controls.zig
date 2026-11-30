@@ -12,7 +12,6 @@ pub fn constrainScalar(scalar: Scalar) void {
     else
         @floatCast(range[0]);
 }
-pub const Color = struct { []const u8, *f32 };
 
 test "scalar inputs stay within their supported range" {
     var value: f32 = 2;

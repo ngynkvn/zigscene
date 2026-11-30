@@ -8,7 +8,6 @@ const pet = @import("desktop_pet.zig");
 pub const rl = @import("../raylib.zig");
 pub const Config = @import("config.zig");
 pub const debug = @import("debug.zig");
-pub const event = @import("event.zig");
 const Highlight = @import("../graphics/Highlight.zig");
 const Tilt = @import("../graphics/visualizers/halo.zig").Tilt;
 
@@ -60,7 +59,7 @@ pub fn processDrops(audio: *AudioSession, script: *ScriptScene, accept: bool) vo
         const path = std.mem.span(files.paths[i]);
         if (routeDropPath(path, &audio_paths, &audio_count)) {
             script.loadFile(path);
-            event.onTabChange(.scene);
+            gui.openLuaInspector();
         }
     }
     if (audio_count > 0) audio.playFiles(audio_paths[0..audio_count]);
@@ -83,25 +82,20 @@ pub fn process(state: *State, audio: *AudioSession, script: *ScriptScene) void {
 
         if (rl.isKeyPressed(.M)) audio.toggleCapture();
 
+        // Shortcuts 1-4 match the header tabs left to right; H or 0 toggles the panel.
         if (rl.isKeyPressed(.ONE)) {
-            event.onTabChange(.none);
+            gui.onTabChange(.layers);
         } else if (rl.isKeyPressed(.TWO)) {
-            event.onTabChange(.scalar);
+            gui.onTabChange(.looks);
         } else if (rl.isKeyPressed(.THREE)) {
-            event.onTabChange(.color);
+            gui.onTabChange(.audio);
         } else if (rl.isKeyPressed(.FOUR)) {
-            event.onTabChange(.motion);
-        } else if (rl.isKeyPressed(.FIVE)) {
-            event.onTabChange(.scene);
-        } else if (rl.isKeyPressed(.SIX)) {
-            event.onTabChange(.settings);
+            gui.onTabChange(.settings);
+        } else if (rl.isKeyPressed(.H) or rl.isKeyPressed(.ZERO)) {
+            gui.togglePanel();
         }
 
-        if (rl.isKeyPressed(.SEVEN)) event.onTabChange(.presets);
-        if (rl.isKeyPressed(.EIGHT)) event.onTabChange(.inspector);
-
         if (rl.isKeyPressed(.F)) {
-            if (!rl.IsWindowState(rl.FLAG_BORDERLESS_WINDOWED_MODE)) rl.SetWindowPosition(0, 0);
             rl.ToggleBorderlessWindowed();
         }
         const shift = rl.rl.IsKeyDown(rl.rl.KEY_LEFT_SHIFT) or rl.rl.IsKeyDown(rl.rl.KEY_RIGHT_SHIFT);
@@ -126,19 +120,19 @@ pub fn process(state: *State, audio: *AudioSession, script: *ScriptScene) void {
 
     if (pet.compact()) return;
     // Turn only after the press frame, so the halo starts from where it was grabbed.
-    const left_down = rl.IsMouseButtonDown(rl.rl.MOUSE_BUTTON_LEFT);
+    const left_down = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT);
     if (state.halo_drag and left_down) {
         const delta = rl.GetMouseDelta();
         state.halo_tilt.drag(delta.x, delta.y);
     }
-    if (rl.IsMouseButtonPressed(rl.rl.MOUSE_BUTTON_LEFT)) state.halo_drag = !gui.pointerOverUi() and script.usesBuiltin() and Highlight.Element.halo.visible();
+    if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) state.halo_drag = !gui.pointerOverUi() and script.usesBuiltin() and Highlight.Element.halo.visible();
     if (!left_down) state.halo_drag = false;
     const wheelMove = rl.GetMouseWheelMoveV();
     if (@abs(wheelMove.x) > @abs(wheelMove.y)) {
-        event.onSwipe(.horizontal, wheelMove.x);
+        gui.onSwipe(.horizontal, wheelMove.x);
         if (!gui.pointerOverUi()) state.rotation_offset += wheelMove.x;
     } else {
-        event.onSwipe(.vertical, wheelMove.y);
+        gui.onSwipe(.vertical, wheelMove.y);
         if (!gui.pointerOverUi()) zoom(&state.camera, wheelMove.y);
     }
 }
