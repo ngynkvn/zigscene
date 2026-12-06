@@ -2,17 +2,19 @@ name: Zig Build and Release
 on:
   release:
     types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   # TODO: multiple architectures
   build-release-macos-aarch64:
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       RELEASE_NAME: zigscene-macos-aarch64
-    permissions:
-      contents: write
 
-    name: Build and Release OSX
+    name: Build macOS (aarch64)
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -25,33 +27,36 @@ jobs:
       - name: Build
         run: |
           zig build -Doptimize=safe
-          mv zig-out/bin/zigscene zig-out/bin/${{env.RELEASE_NAME}}
+          mv zig-out/bin/zigscene "zig-out/bin/$RELEASE_NAME"
 
       - name: Package executable
         run: |
           chmod 755 "zig-out/bin/$RELEASE_NAME"
           tar -czf "zig-out/$RELEASE_NAME.tar.gz" -C zig-out/bin "$RELEASE_NAME"
 
-      - name: Upload for Release
-        uses: softprops/action-gh-release@v3
+      - name: Upload release archive
+        uses: actions/upload-artifact@v7
         with:
-          files: zig-out/${{env.RELEASE_NAME}}.tar.gz
+          name: ${{ env.RELEASE_NAME }}
+          path: zig-out/${{ env.RELEASE_NAME }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
   build-release-linux-x86_64:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       RELEASE_NAME: zigscene-linux-x86_64
-    permissions:
-      contents: write
 
-    name: Build and Release Linux
+    name: Build Linux (x86_64)
     steps:
       - name: Install Dependencies
         run: |
+          sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libgl1-mesa-dev libglu1-mesa-dev \
-            libglfw3 libglfw3-dev libx11-dev libxcursor-dev libxrandr-dev \
-            libxinerama-dev libxi-dev libxext-dev libxfixes-dev libwayland-dev libxkbcommon-dev
+            libx11-dev libxcursor-dev libxrandr-dev \
+            libxinerama-dev libxi-dev libxext-dev libxfixes-dev \
+            libwayland-dev libxkbcommon-dev
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -64,26 +69,27 @@ jobs:
       - name: Build
         run: |
           zig build -Doptimize=safe
-          mv zig-out/bin/zigscene zig-out/bin/${{env.RELEASE_NAME}}
+          mv zig-out/bin/zigscene "zig-out/bin/$RELEASE_NAME"
 
       - name: Package executable
         run: |
           chmod 755 "zig-out/bin/$RELEASE_NAME"
           tar -czf "zig-out/$RELEASE_NAME.tar.gz" -C zig-out/bin "$RELEASE_NAME"
 
-      - name: Upload for Release
-        uses: softprops/action-gh-release@v3
+      - name: Upload release archive
+        uses: actions/upload-artifact@v7
         with:
-          files: zig-out/${{env.RELEASE_NAME}}.tar.gz
+          name: ${{ env.RELEASE_NAME }}
+          path: zig-out/${{ env.RELEASE_NAME }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
   build-release-windows-x86_64:
     runs-on: windows-latest
     env:
       RELEASE_NAME: zigscene-windows-x86_64
-    permissions:
-      contents: write
 
-    name: Build and Release Windows
+    name: Build Windows (x86_64)
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -96,24 +102,26 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           zig build -Doptimize=safe
-          New-Item -ItemType Directory -Path "zig-out/$env:RELEASE_NAME"
+          New-Item -ItemType Directory -Force -Path "zig-out/$env:RELEASE_NAME" | Out-Null
           Copy-Item "zig-out/bin/zigscene.exe" "zig-out/$env:RELEASE_NAME/zigscene.exe"
-          Compress-Archive -Path "zig-out/$env:RELEASE_NAME" -DestinationPath "zig-out/$env:RELEASE_NAME.zip"
+          Compress-Archive -Force -Path "zig-out/$env:RELEASE_NAME" -DestinationPath "zig-out/$env:RELEASE_NAME.zip"
 
-      - name: Upload for Release
-        uses: softprops/action-gh-release@v3
+      - name: Upload release archive
+        uses: actions/upload-artifact@v7
         with:
-          files: zig-out/${{env.RELEASE_NAME}}.zip
+          name: ${{ env.RELEASE_NAME }}
+          path: zig-out/${{ env.RELEASE_NAME }}.zip
+          if-no-files-found: error
+          retention-days: 7
 
   build-release-web:
     runs-on: ubuntu-latest
     env:
       RELEASE_NAME: zigscene-web
-    permissions:
-      contents: write
 
-    name: Build and Release Web
+    name: Build Web
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -132,10 +140,54 @@ jobs:
       - name: Build
         run: |
           zig build web -Dtarget=wasm32-emscripten -Doptimize=safe
-          cd zig-out/web
-          zip -r ../${{env.RELEASE_NAME}}.zip .
+          test -s zig-out/web/index.html
+          test -s zig-out/web/index.js
+          test -s zig-out/web/index.wasm
+          node --check zig-out/web/index.js
+          od -An -tx1 -N4 zig-out/web/index.wasm | grep -q '00 61 73 6d'
+          (cd zig-out/web && zip -r "../$RELEASE_NAME.zip" .)
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.RELEASE_NAME }}
+          path: zig-out/${{ env.RELEASE_NAME }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    needs:
+      - build-release-macos-aarch64
+      - build-release-linux-x86_64
+      - build-release-windows-x86_64
+      - build-release-web
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    name: Publish Release Assets
+    steps:
+      - name: Download release archives
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify release archives
+        run: |
+          ls -la release-assets
+          test -s release-assets/zigscene-macos-aarch64.tar.gz
+          test -s release-assets/zigscene-linux-x86_64.tar.gz
+          test -s release-assets/zigscene-windows-x86_64.zip
+          test -s release-assets/zigscene-web.zip
 
       - name: Upload for Release
         uses: softprops/action-gh-release@v3
         with:
-          files: zig-out/${{env.RELEASE_NAME}}.zip
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/zigscene-macos-aarch64.tar.gz
+            release-assets/zigscene-linux-x86_64.tar.gz
+            release-assets/zigscene-windows-x86_64.zip
+            release-assets/zigscene-web.zip

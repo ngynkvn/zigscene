@@ -6,7 +6,12 @@ jobs:
     name: Build and Test
     steps:
       - name: Install dependencies
-        run: sudo apt install -y libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev libglu1-mesa-dev libxcursor-dev libxinerama-dev libwayland-dev libxkbcommon-dev xvfb xauth
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libx11-dev libxrandr-dev libxi-dev \
+            libgl1-mesa-dev libglu1-mesa-dev libxcursor-dev libxinerama-dev \
+            libwayland-dev libxkbcommon-dev xvfb xauth
 
       - uses: actions/checkout@v7
 
@@ -36,7 +41,7 @@ jobs:
             .tmp/pet-check.log
 
   macos-release-build:
-    runs-on: macos-14
+    runs-on: macos-15
     name: Check macOS release build
     steps:
       - uses: actions/checkout@v7
