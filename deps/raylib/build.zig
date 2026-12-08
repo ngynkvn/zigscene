@@ -4,23 +4,27 @@ pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const web = target.result.os.tag == .emscripten;
+    const macos = target.result.os.tag == .macos;
     const emscripten_include = b.option([]const u8, "emscripten-include", "Path to Emscripten's sysroot headers");
     const linux_display_backend = b.option(enum { X11, Wayland, Both }, "linux_display_backend", "Linux display backend to use") orelse .X11;
 
-    // The upstream web build installs its own SDK. Resolve the source through
-    // its desktop configuration so the web library can use our active SDK.
+    // Upstream raylib's web target installs its own emsdk and its macOS target
+    // fetches xcode_frameworks from pkg.machengine.org. Resolve the source
+    // through a neutral target so web uses our active SDK and macOS links
+    // directly against the native Xcode SDK frameworks.
     const raylib = b.dependency("raylib", .{
-        .target = if (web) b.resolveTargetQuery(.{}) else target,
-        .optimize = if (web) .safe else optimize,
+        .target = if (web or macos) b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .windows }) else target,
+        .optimize = if (web or macos) .safe else optimize,
         .linux_display_backend = linux_display_backend,
     });
     const libraylib = if (web)
         buildWebLibrary(b, raylib, target, optimize, emscripten_include orelse return error.MissingEmscriptenHeaders)
+    else if (macos)
+        buildMacLibrary(b, raylib, target, optimize)
     else
         raylib.artifact("raylib");
     libraylib.step.name = "Compile Raylib";
     b.addNamedLazyPath("miniaudio-include", raylib.path("src/external"));
-    if (target.result.os.tag == .macos) try useMacFrameTimer(b, libraylib.root_module);
 
     // The scene, shader and UI scissors flush several times per frame. Rotating
     // upload buffers avoids rewriting a VBO that the GPU is still consuming.
@@ -81,18 +85,39 @@ pub fn build(b: *std.Build) !void {
     check_step.dependOn(&translate_c.step);
 }
 
-fn useMacFrameTimer(b: *std.Build, module: *std.Build.Module) !void {
-    // Raylib's pinned build lists rcore.c first in the C source group. Wrap only
-    // that translation unit and keep the compiler flags supplied by Raylib.
-    for (module.link_objects.items) |object| {
-        if (object != .c_source_files) continue;
-        const sources = object.c_source_files;
-        if (sources.files.len == 0 or !std.mem.eql(u8, sources.files[0], "src/rcore.c")) continue;
-        sources.files = sources.files[1..];
-        module.addCSourceFile(.{ .file = b.path("src/rcore_macos.c"), .flags = sources.flags, .language = sources.language });
-        return;
-    }
-    return error.RaylibCoreSourceMissing;
+fn buildMacLibrary(
+    b: *std.Build,
+    raylib: *std.Build.Dependency,
+    target: std.Build.ResolvedTarget,
+    optimize: std.lang.Optimize,
+) *std.Build.Step.Compile {
+    const module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    module.addCMacro("_GNU_SOURCE", "");
+    module.addCMacro("GL_SILENCE_DEPRECATION", "199309L");
+    module.addCMacro("SUPPORT_MODULE_RSHAPES", "1");
+    module.addCMacro("SUPPORT_MODULE_RTEXTURES", "1");
+    module.addCMacro("SUPPORT_MODULE_RTEXT", "1");
+    module.addCMacro("SUPPORT_MODULE_RMODELS", "1");
+    module.addCMacro("SUPPORT_MODULE_RAUDIO", "1");
+    module.addCMacro("PLATFORM_DESKTOP_GLFW", "");
+    module.addCMacro("GRAPHICS_API_OPENGL_33", "");
+    module.addIncludePath(raylib.path("src"));
+    module.addIncludePath(raylib.path("src/platforms"));
+    module.addIncludePath(raylib.path("src/external/glfw/include"));
+    module.addCSourceFile(.{ .file = b.path("src/rcore_macos.c"), .flags = &.{"-std=c99"} });
+    module.addCSourceFiles(.{
+        .root = raylib.path("src"),
+        .files = &.{ "rshapes.c", "rtextures.c", "rtext.c", "rmodels.c", "raudio.c" },
+        .flags = &.{"-std=c99"},
+    });
+    module.addCSourceFile(.{ .file = raylib.path("src/rglfw.c"), .flags = &.{ "-std=c99", "-ObjC" } });
+    module.linkFramework("Foundation", .{});
+    module.linkFramework("CoreServices", .{});
+    module.linkFramework("CoreGraphics", .{});
+    module.linkFramework("AppKit", .{});
+    module.linkFramework("IOKit", .{});
+    module.linkFramework("QuartzCore", .{});
+    return b.addLibrary(.{ .name = "raylib", .linkage = .static, .root_module = module });
 }
 
 fn buildWebLibrary(

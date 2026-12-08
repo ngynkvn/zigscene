@@ -87,7 +87,7 @@ test "preferences round trip every registered value through a file" {
     defer restore(before);
     for (settings.entries, 0..) |entry, i| entry.set(if (i % 2 == 0) entry.min else entry.max);
     const expected = settings.snapshot();
-    var tmp = std.testing.tmpDir(.{});
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     const io = std.testing.io;
     try write(tmp.dir, io, "nested/settings.conf");
@@ -103,7 +103,7 @@ test "preferences round trip every registered value through a file" {
 test "concurrent saves never collide and leave only the settings file behind" {
     const before = settings.snapshot();
     defer restore(before);
-    var tmp = std.testing.tmpDir(.{});
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     const io = std.testing.io;
     const Saver = struct {
@@ -135,7 +135,7 @@ test "concurrent saves never collide and leave only the settings file behind" {
 test "a failed save leaves the previous settings intact" {
     const before = settings.snapshot();
     defer restore(before);
-    var tmp = std.testing.tmpDir(.{});
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     const io = std.testing.io;
     try tmp.dir.writeFile(io, .{ .sub_path = "settings.conf", .data = "audio.volume=0.25\n" });
