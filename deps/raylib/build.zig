@@ -6,6 +6,7 @@ pub fn build(b: *std.Build) !void {
     const web = target.result.os.tag == .emscripten;
     const macos = target.result.os.tag == .macos;
     const emscripten_include = b.option([]const u8, "emscripten-include", "Path to Emscripten's sysroot headers");
+    const macos_sdk = b.option([]const u8, "macos-sdk", "Path to macOS SDK for cross-compiling macOS targets");
     const linux_display_backend = b.option(enum { X11, Wayland, Both }, "linux_display_backend", "Linux display backend to use") orelse .X11;
 
     // Upstream raylib's web target installs its own emsdk and its macOS target
@@ -20,7 +21,7 @@ pub fn build(b: *std.Build) !void {
     const libraylib = if (web)
         buildWebLibrary(b, raylib, target, optimize, emscripten_include orelse return error.MissingEmscriptenHeaders)
     else if (macos)
-        buildMacLibrary(b, raylib, target, optimize)
+        buildMacLibrary(b, raylib, target, optimize, macos_sdk)
     else
         raylib.artifact("raylib");
     libraylib.step.name = "Compile Raylib";
@@ -76,6 +77,7 @@ pub fn build(b: *std.Build) !void {
     translate_c.addIncludePath(raygui.path("src"));
     translate_c.addIncludePath(raygui.path("styles/dark"));
     if (emscripten_include) |include| translate_c.addIncludePath(b.graph.cwdRelativePath(include));
+    if (macos_sdk) |sdk| translate_c.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr", "include" }) });
 
     const module = translate_c.addModule("raylib");
     module.linkLibrary(libraylib);
@@ -90,8 +92,14 @@ fn buildMacLibrary(
     raylib: *std.Build.Dependency,
     target: std.Build.ResolvedTarget,
     optimize: std.lang.Optimize,
+    macos_sdk: ?[]const u8,
 ) *std.Build.Step.Compile {
     const module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    if (macos_sdk) |sdk| {
+        module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System", "Library", "Frameworks" }) });
+        module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr", "include" }) });
+        module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr", "lib" }) });
+    }
     module.addCMacro("_GNU_SOURCE", "");
     module.addCMacro("GL_SILENCE_DEPRECATION", "199309L");
     module.addCMacro("SUPPORT_MODULE_RSHAPES", "1");

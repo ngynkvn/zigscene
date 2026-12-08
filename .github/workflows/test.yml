@@ -1,5 +1,7 @@
 name: Zig Build and Test
-on: [push]
+on:
+  push:
+    branches: ['**']
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -41,7 +43,7 @@ jobs:
             .tmp/pet-check.log
 
   macos-release-build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     name: Check macOS release build
     steps:
       - uses: actions/checkout@v7
@@ -52,7 +54,9 @@ jobs:
           version: 0.17.1
 
       - name: Build release binary
-        run: zig build -Doptimize=safe
+        run: |
+          zig build -Dtarget=aarch64-macos.15.0 -Doptimize=safe -Dmacos-sdk="$(xcrun --show-sdk-path)"
+          file zig-out/bin/zigscene | grep -q 'arm64'
 
   web-build:
     runs-on: ubuntu-latest

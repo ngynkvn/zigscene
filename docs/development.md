@@ -155,12 +155,14 @@ cross-targets are currently disabled because of the raylib display dependencies;
 the release workflow builds Linux natively.
 
 Publishing a GitHub release triggers the [release workflow](../.github/workflows/release.yml).
-It builds macOS Apple Silicon (on `macos-15`), Linux x86_64 (on `ubuntu-24.04`),
-Windows x86_64, and the web bundle, packages Unix binaries as `.tar.gz`
-(retaining executable permissions) and Windows/web bundles as `.zip`, and
-uploads all four archives in a single publish step once every build succeeds.
-The workflow can also be triggered manually with `workflow_dispatch` to dry-run
-all four builds and inspect the archives without publishing a release.
+It builds macOS Apple Silicon (`aarch64-macos.15.0`, cross-compiled with the
+native Xcode SDK on `macos-15-intel` to avoid GitHub's hosted macOS arm64 runner
+capacity issues), Linux x86_64 (on `ubuntu-24.04`), Windows x86_64, and the web
+bundle, packages Unix binaries as `.tar.gz` (retaining executable permissions)
+and Windows/web bundles as `.zip`, and uploads all four archives in a single
+publish step once every build succeeds. The workflow can also be triggered
+manually with `workflow_dispatch` to dry-run all four builds, or with an
+optional `tag` input to upload assets to an existing release.
 
 ## Profiling and diagnostics
 

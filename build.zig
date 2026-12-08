@@ -8,8 +8,9 @@ pub fn build(b: *std.Build) !void {
     const optimize = b.standardOptimizeOption(.{});
     const emscripten_dir = if (target.result.os.tag == .emscripten) try emcc.sdkDir(b) else null;
     const emscripten_include = if (emscripten_dir) |dir| b.pathJoin(&.{ dir, "cache", "sysroot", "include" }) else null;
+    const macos_sdk = if (target.result.os.tag == .macos) b.option([]const u8, "macos-sdk", "Path to macOS SDK for cross-compiling macOS targets") else null;
 
-    const lua_lib = lua.build(b, target, emscripten_include);
+    const lua_lib = lua.build(b, target, emscripten_include, macos_sdk);
     const opts = b.addOptions();
     const tracy_enable = b.option(bool, "tracy_enable", "Enable Tracy integration. Supply path to Tracy source") orelse false;
     const enable_callstack = b.option(
@@ -40,6 +41,7 @@ pub fn build(b: *std.Build) !void {
         .target = target,
         .optimize = raylib_optimize,
         .@"emscripten-include" = emscripten_include,
+        .@"macos-sdk" = macos_sdk,
     });
 
     const web_step = b.step("web", "Build the web application");
@@ -75,7 +77,8 @@ pub fn build(b: *std.Build) !void {
     b.installArtifact(exe);
     exe.root_module.addImport("raylib", raylib.module("raylib"));
     exe.root_module.addImport("tracy", tracy_mod);
-    if (target.result.os.tag != .emscripten) addCapture(b, exe.root_module, raylib);
+    addMacOsSdk(b, exe.root_module, macos_sdk);
+    if (target.result.os.tag != .emscripten) addCapture(b, exe.root_module, raylib, macos_sdk);
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
     run_cmd.addPassthruArgs();
@@ -90,8 +93,9 @@ pub fn build(b: *std.Build) !void {
     exe_unit_tests.root_module.addImport("raylib", raylib.module("raylib"));
     exe_unit_tests.root_module.addImport("tracy", tracy_mod);
     exe_unit_tests.root_module.addOptions("options", opts);
+    addMacOsSdk(b, exe_unit_tests.root_module, macos_sdk);
     if (target.result.os.tag != .emscripten) {
-        addCapture(b, exe_unit_tests.root_module, raylib);
+        addCapture(b, exe_unit_tests.root_module, raylib, macos_sdk);
         exe_unit_tests.root_module.addCMacro("ZIGSCENE_CAPTURE_TEST", "1");
         exe_unit_tests.root_module.addCSourceFile(.{ .file = b.path("tests/audio_refill_worker.c") });
     }
@@ -141,21 +145,29 @@ fn addReleaseStep(b: *std.Build, opts: *std.Build.Step.Options) !void {
             .use_lld = if (target.result.os.tag == .linux) false else null,
             .root_module = b.createModule(.{ .root_source_file = b.path("src/main.zig"), .target = target, .optimize = optimize }),
         });
-        release_exe.root_module.addImport("lua-scene", lua.build(b, target, null).bindings);
+        release_exe.root_module.addImport("lua-scene", lua.build(b, target, null, null).bindings);
         release_exe.root_module.addOptions("options", opts);
         release_exe.root_module.addImport("raylib", raylib.module("raylib"));
         release_exe.root_module.addImport("tracy", tracy_mod);
-        addCapture(b, release_exe.root_module, raylib);
+        addCapture(b, release_exe.root_module, raylib, null);
         release_step.dependOn(&b.addInstallArtifact(release_exe, .{ .dest_dir = .{ .override = .{ .custom = try t.zigTriple(b.allocator) } } }).step);
     }
 }
 
-fn addCapture(b: *std.Build, module: *std.Build.Module, raylib: *std.Build.Dependency) void {
+fn addMacOsSdk(b: *std.Build, module: *std.Build.Module, sdk: ?[]const u8) void {
+    const dir = sdk orelse return;
+    module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ dir, "System", "Library", "Frameworks" }) });
+    module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ dir, "usr", "include" }) });
+    module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ dir, "usr", "lib" }) });
+}
+
+fn addCapture(b: *std.Build, module: *std.Build.Module, raylib: *std.Build.Dependency, macos_sdk: ?[]const u8) void {
     module.addIncludePath(raylib.namedLazyPath("miniaudio-include"));
     module.addCSourceFile(.{ .file = b.path("src/audio/capture.c") });
     module.addCSourceFile(.{ .file = b.path("src/audio/refill_worker.c") });
     module.addCSourceFile(.{ .file = b.path("src/audio/preview_decoder.c") });
     const dialogs = b.addLibrary(.{ .name = "audio-dialogs", .root_module = b.createModule(.{ .target = module.resolved_target.?, .optimize = .safe, .link_libc = true }) });
+    addMacOsSdk(b, dialogs.root_module, macos_sdk);
     dialogs.root_module.addCSourceFile(.{ .file = b.path("deps/tinyfiledialogs/tinyfiledialogs.c"), .flags = &.{"-Wno-deprecated-declarations"} });
     module.linkLibrary(dialogs);
     if (module.resolved_target.?.result.os.tag == .windows) {
