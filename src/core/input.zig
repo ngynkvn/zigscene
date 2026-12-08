@@ -73,55 +73,63 @@ pub fn process(state: *State, audio: *AudioSession, script: *ScriptScene) void {
     const ui = @import("../gui/theme.zig");
     ui.typing = gui.editingValue();
     if (!gui.editingValue() and !pet.compact()) {
-        if (Modulation.patch_ui.armed_channel != null and rl.isKeyPressed(.ESCAPE)) {
-            Modulation.patch_ui.armed_channel = null;
+        const command = ui.commandDown();
+        const shift = ui.shiftDown();
+        if (rl.isKeyPressed(.ESCAPE)) {
+            if (Modulation.patch_ui.armed_channel != null) {
+                Modulation.patch_ui.armed_channel = null;
+            } else {
+                _ = gui.Network.handleEscape();
+            }
         }
-        if (rl.isKeyPressed(.C)) state.camera.projection = switch (state.camera.projection) {
+        if (!command and rl.isKeyPressed(.C)) state.camera.projection = switch (state.camera.projection) {
             rl.CAMERA_PERSPECTIVE => rl.CAMERA_ORTHOGRAPHIC,
             rl.CAMERA_ORTHOGRAPHIC => rl.CAMERA_PERSPECTIVE,
             else => unreachable,
         };
 
-        if (rl.rl.IsKeyPressed(rl.rl.KEY_F5)) script.reload();
-
-        if (rl.isKeyPressed(.M)) audio.toggleCapture();
-
-        // Shortcuts 1-4 match the header tabs left to right; H or 0 toggles the panel.
-        if (rl.isKeyPressed(.ONE)) {
-            gui.onTabChange(.layers);
-        } else if (rl.isKeyPressed(.TWO)) {
-            gui.onTabChange(.looks);
-        } else if (rl.isKeyPressed(.THREE)) {
-            gui.onTabChange(.audio);
-        } else if (rl.isKeyPressed(.FOUR)) {
-            gui.onTabChange(.settings);
-        } else if (rl.isKeyPressed(.H) or rl.isKeyPressed(.ZERO)) {
-            gui.togglePanel();
+        if (rl.rl.IsKeyPressed(rl.rl.KEY_F5) or (command and rl.isKeyPressed(.R))) {
+            if (script.canReload()) script.reload();
         }
 
-        if (rl.isKeyPressed(.N)) gui.Network.toggle();
-        if (rl.isKeyPressed(.P) and gui.Network.open) gui.Network.toggleInspector();
-        if (rl.isKeyPressed(.F) and !gui.Network.open) {
+        if (!command and rl.isKeyPressed(.M)) audio.toggleCapture();
+
+        // Shortcuts 1-4 toggle side drawers; H or plain 0 hides/shows the panel.
+        if (!command) {
+            if (rl.isKeyPressed(.ONE)) {
+                gui.toggleTab(.layers);
+            } else if (rl.isKeyPressed(.TWO)) {
+                gui.toggleTab(.looks);
+            } else if (rl.isKeyPressed(.THREE)) {
+                gui.toggleTab(.audio);
+            } else if (rl.isKeyPressed(.FOUR)) {
+                gui.toggleTab(.settings);
+            } else if (rl.isKeyPressed(.H) or rl.isKeyPressed(.ZERO)) {
+                gui.togglePanel();
+            }
+        }
+
+        if (!command and rl.isKeyPressed(.N)) gui.Network.toggle();
+        if (!command and rl.isKeyPressed(.I) and gui.Network.open) gui.Network.toggleInspector();
+        if (!command and !shift and rl.isKeyPressed(.F) and !gui.Network.open) {
             rl.ToggleBorderlessWindowed();
         }
-        const shift = rl.rl.IsKeyDown(rl.rl.KEY_LEFT_SHIFT) or rl.rl.IsKeyDown(rl.rl.KEY_RIGHT_SHIFT);
-        if ((rl.isKeyPressed(.P) and !gui.Network.open) or (rl.isKeyPressed(.SPACE) and !shift and !ui.keyboardActive())) audio.togglePlayback();
+        if ((!command and rl.isKeyPressed(.P)) or (rl.isKeyPressed(.SPACE) and !shift and !ui.keyboardActive())) audio.togglePlayback();
         if (rl.isKeyPressed(.LEFT_BRACKET)) audio.previousTrack();
         if (rl.isKeyPressed(.RIGHT_BRACKET)) audio.nextTrack();
-        if (rl.isKeyPressed(.R)) audio.cycleRepeat();
-        if (rl.isKeyPressed(.L)) {
+        if (!command and rl.isKeyPressed(.R)) audio.cycleRepeat();
+        if (!command and rl.isKeyPressed(.L)) {
             if (shift) audio.clearLoop() else audio.stepLoop();
         }
-        if (!ui.keyboardActive()) {
+        if (!ui.keyboardActive() and !gui.Network.pointerOver(gui.sceneBounds())) {
             if (rl.isKeyDown(.LEFT)) state.rotation_offset -= 100 * rl.GetFrameTime();
             if (rl.isKeyDown(.RIGHT)) state.rotation_offset += 100 * rl.GetFrameTime();
         }
-        const command = rl.rl.IsKeyDown(rl.rl.KEY_LEFT_CONTROL) or rl.rl.IsKeyDown(rl.rl.KEY_RIGHT_CONTROL) or rl.rl.IsKeyDown(rl.rl.KEY_LEFT_SUPER) or rl.rl.IsKeyDown(rl.rl.KEY_RIGHT_SUPER);
         if (command and rl.rl.IsKeyPressed(rl.rl.KEY_O)) gui.openAudio(audio);
         debug.frame();
     }
 
-    const shift_held = rl.rl.IsKeyDown(rl.rl.KEY_LEFT_SHIFT) or rl.rl.IsKeyDown(rl.rl.KEY_RIGHT_SHIFT);
+    const shift_held = ui.shiftDown();
     smoothingHold(&processor.smoothing_held, rl.isKeyPressed(.SPACE) and shift_held, rl.isKeyReleased(.SPACE) or !shift_held, gui.editingValue() or pet.compact());
 
     if (pet.compact()) return;
@@ -131,7 +139,7 @@ pub fn process(state: *State, audio: *AudioSession, script: *ScriptScene) void {
         const delta = rl.GetMouseDelta();
         state.halo_tilt.drag(delta.x, delta.y);
     }
-    if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) state.halo_drag = !gui.pointerOverUi() and script.usesBuiltin() and Highlight.Element.halo.visible();
+    if (ui.primaryPressed()) state.halo_drag = !gui.pointerOverUi() and script.usesBuiltin() and Highlight.Element.halo.visible();
     if (!left_down) state.halo_drag = false;
     const wheelMove = rl.GetMouseWheelMoveV();
     if (@abs(wheelMove.x) > @abs(wheelMove.y)) {

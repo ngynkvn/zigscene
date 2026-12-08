@@ -144,12 +144,12 @@ the set.
 
 | Tab / key | Controls |
 | --- | --- |
-| **Layers / 1** | Select, show or solo a layer and edit its geometry, colors and audio response |
-| **Looks / 2** | Choose a starter patch, load Lua examples, save looks and assign cues |
-| **Audio / 3** | Select audio inputs and capture devices |
-| **Settings / 4** | Adjust FPS, window opacity, interface size and always-on-top |
-| **H** | Toggle the side panel |
-| **N** | Open the node network over the live scene |
+| **Network / N** | Primary split workspace: live preview alongside the click-to-drag operator graph |
+| **Layers / 1** | Toggle the side drawer to edit built-in layer geometry, colors, and audio response |
+| **Looks / 2** | Toggle starter looks, modular patches, Lua examples, saved looks, and live cues |
+| **Audio / 3** | Toggle output volume, live capture sources, and track queue |
+| **Settings / 4** | Toggle FPS, window opacity, interface size, and always-on-top |
+| **H** | Hide or restore the last opened side drawer |
 
 Hover over a layer's settings to highlight it in the scene. The highlight stays
 active while dragging a slider; hidden layers stay hidden. **Show all / Hide
@@ -241,27 +241,34 @@ for what those timings measure.
 
 | Key or gesture | Action |
 | --- | --- |
-| **1–4** | Select a tab, as listed [above](#customize-the-scene) |
-| **Ctrl/Cmd+Z** | Undo a visual edit |
-| **Ctrl/Cmd+Shift+Z** or **Ctrl/Cmd+Y** | Redo a visual edit |
-| Right-click a control | Restore its default value |
+| **1–4** | Toggle a side drawer tab, as listed [above](#customize-the-scene) |
+| **N** | Toggle the Network workspace between Split/Overlay and full-canvas Scene view |
+| **I** | Toggle the Network node inspector |
+| **Tab**, **/**, or **Cmd/Ctrl+K** over Network | Open the searchable operator palette (or double-click empty canvas) |
+| **Cmd/Ctrl+D** over Network | Duplicate the selected operator |
+| **+** / **-** / **F** / **Cmd/Ctrl+0** over Network | Zoom in, zoom out, or fit the graph |
+| **Ctrl/Cmd+Z** | Undo a visual or graph edit |
+| **Ctrl/Cmd+Shift+Z** or **Ctrl/Cmd+Y** | Redo a visual or graph edit |
+| Right-click (or **Ctrl+Click** on macOS) | Reset a control, disconnect a port, or save a swatch |
 | **Space / P** | Play/pause a loaded file (Space activates a focused control) |
 | **[ / ]** | Previous / next track in the dropped queue |
 | **R** | Cycle repeat mode (**Repeat all**, **Repeat 1**, **No repeat**) |
 | **L** / **Shift+L** | Step A/B loop (**Set A** → **Set B** → **Clear**) / clear A/B loop |
 | **Ctrl/Cmd+O** | Open an audio file |
-| **Tab / Shift+Tab** | Move keyboard focus forward/backward |
+| **Tab / Shift+Tab** | Move keyboard focus forward/backward outside the Network graph |
 | **Enter / Space** | Activate the focused button |
 | **Page Up / Page Down** | Scroll the side panel |
 | **M** | Start/stop the selected capture source |
 | Hold **Shift+Space** | Temporarily apply heavier waveform smoothing |
-| **F5** | Reload the selected Lua scene |
+| **F5** or **Cmd/Ctrl+R** | Reload the selected Lua scene |
 | **F1–F4** | Launch an assigned saved look |
 | **1–4** in presentation | Launch an assigned saved look |
-| **F11**, or **Present** in the status bar | Enter presentation on the current display in the native editor |
+| **Cmd/Ctrl+Shift+F**, **F11**, or **Present** | Enter presentation on the current display in the native editor |
 | **B** | Toggle blackout in presentation |
-| **Esc / F11** | Return from presentation to the editor |
-| **F** | Toggle borderless window mode |
+| **Esc** / **Cmd/Ctrl+Shift+F** / **F11** | Return from presentation to the editor |
+| **Esc** in editor | Cancel active menus, cables, or node selection (does not quit) |
+| **Cmd+Q** (macOS) | Quit cleanly and save preferences |
+| **F** (when Network is hidden) | Toggle borderless window mode |
 | **C** | Switch the built-in camera between perspective and orthographic |
 | **Left / Right** | Rotate the built-in 3D scene when no UI control has keyboard focus |
 | Vertical wheel over the scene | Move the camera closer/farther (stops short of the scene center) |
@@ -347,8 +354,9 @@ apply its own overrides when loaded.
 
 ### Patch a visual to the music
 
-Press **N** to open Network above the live output. The player and cue strip stay available. Middle-drag to pan, scroll to zoom around the pointer, and press **F** over the graph to fit it. **Split** reserves part of the canvas for the output. Press **N** again to return to the scene.
+zigscene opens directly into the **Network** workspace in **Split** mode (live output on the left, interactive operator graph on the right, with a draggable divider between them). Press **N** to toggle full-canvas Scene view, or switch between **Split** and translucent **Overlay** in the Network toolbar.
 
-Use **+ Add** or press **Tab** over the graph and type part of an operator name. Select a card to open its parameter inspector. Drag a right-hand output socket to a left-hand input socket. Signal Math accepts signals, while effects and Output accept textures. Right-click an input to disconnect it.
-
-For a bass-driven effect, add **Audio Signal** and **Glow**, connect a visual to Glow and Glow to Output, then select Glow. Drag the Audio Signal output onto its Intensity slider. Right-click the slider to clear its routes. Linked starter nodes use the Layers panel for their host settings. Use **Display** to preview a texture and **Bypass** to compare an effect with its input. **P** toggles the graph inspector. Delete or Backspace removes the selected operator while the pointer is over the graph. Saved looks and undo include patch edits.
+- **Navigate on a laptop trackpad**: Left-click and drag empty canvas (or two-finger swipe on macOS, or Option+drag / middle-drag anywhere) to pan. Hold **Cmd/Ctrl** or **Option** while scrolling, press **+** / **-**, or use the toolbar zoom controls to zoom. Press **F** (or **Cmd/Ctrl+0**) to fit the graph. Arrow keys nudge the selected node (or pan when nothing is selected).
+- **Add and switch patches**: Click **+ Add**, double-click empty canvas, or press **Tab** / **/** / **Cmd+K** to open the categorized operator palette. Use **Patches** in the toolbar to load a starter patch.
+- **Wire by drag or click**: Drag an output socket onto an input socket (or onto a card body to auto-pick a compatible input), or click-and-release an output socket to enter click-to-connect mode without holding the trackpad down. Dragging an output onto empty canvas opens the operator palette and wires the newly added operator automatically. Click a wired input socket to unplug and re-route it, or use the **×** disconnect buttons in the inspector.
+- **Inspect and modulate**: Select any node to open its right-hand inspector (**I** toggles it). Use **Bypass**, **View** (preview a node's texture directly), **Dup** (**Cmd/Ctrl+D**), and **Del** (**Backspace**). For linked default nodes (**Marbling**, **Chromatic**), click **Edit in node (Detach)** to unlock independent per-node sliders and signal modulation; **Scene Layers** exposes direct layer toggles right in the inspector. Modulate any parameter by dragging/clicking a Signal output onto it or clicking its **~** badge to pick a Signal node; adjust depth, invert, or remove routes directly with left-clicks. Saved looks and **Cmd/Ctrl+Z** undo include all graph edits.

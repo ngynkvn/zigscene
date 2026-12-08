@@ -1,9 +1,32 @@
 //! Shared palette, typography and drawing primitives for the studio UI.
 const rl = @import("raylib");
 const std = @import("std");
+const builtin = @import("builtin");
 const config = @import("../core/config.zig");
 const geometry = @import("geometry.zig");
 const Cursor = @import("Cursor.zig");
+
+pub fn commandDown() bool {
+    return rl.IsKeyDown(rl.KEY_LEFT_SUPER) or rl.IsKeyDown(rl.KEY_RIGHT_SUPER) or
+        rl.IsKeyDown(rl.KEY_LEFT_CONTROL) or rl.IsKeyDown(rl.KEY_RIGHT_CONTROL);
+}
+pub fn optionDown() bool {
+    return rl.IsKeyDown(rl.KEY_LEFT_ALT) or rl.IsKeyDown(rl.KEY_RIGHT_ALT);
+}
+pub fn shiftDown() bool {
+    return rl.IsKeyDown(rl.KEY_LEFT_SHIFT) or rl.IsKeyDown(rl.KEY_RIGHT_SHIFT);
+}
+pub fn macControlClick() bool {
+    return builtin.os.tag == .macos and
+        (rl.IsKeyDown(rl.KEY_LEFT_CONTROL) or rl.IsKeyDown(rl.KEY_RIGHT_CONTROL)) and
+        !rl.IsKeyDown(rl.KEY_LEFT_SUPER) and !rl.IsKeyDown(rl.KEY_RIGHT_SUPER);
+}
+pub fn primaryPressed() bool {
+    return rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and !macControlClick();
+}
+pub fn secondaryPressed() bool {
+    return rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT) or (macControlClick() and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT));
+}
 var cursor: Cursor = .{};
 pub var scale_factor: f32 = 1;
 pub var blocked = false;
@@ -19,6 +42,10 @@ var tip_start: f64 = 0;
 pub fn keyboardActive() bool {
     return focus.visible;
 }
+pub fn clearFocus() void {
+    focus.visible = false;
+    focus.selected = null;
+}
 fn controlId(bounds: rl.Rectangle, name: []const u8) u64 {
     var hash = std.hash.Wyhash.init(0);
     hash.update(name);
@@ -29,14 +56,14 @@ fn controlId(bounds: rl.Rectangle, name: []const u8) u64 {
 }
 pub fn focusable(id: u64, bounds: rl.Rectangle, enabled: bool) bool {
     if (blocked or !enabled) return false;
-    const active = focus.add(id, hovered(bounds) and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT));
+    const active = focus.add(id, hovered(bounds) and primaryPressed());
     if (active) rl.DrawRectangleRoundedLinesEx(rect(bounds.x - 2, bounds.y - 2, bounds.width + 4, bounds.height + 4), 0.15, 6, 1, accent);
     return active;
 }
 pub fn activateWithId(bounds: rl.Rectangle, id: u64, enabled: bool) bool {
     const focused = focusable(id, bounds, enabled);
-    const space = rl.IsKeyPressed(rl.KEY_SPACE) and !rl.IsKeyDown(rl.KEY_LEFT_SHIFT) and !rl.IsKeyDown(rl.KEY_RIGHT_SHIFT);
-    return !blocked and enabled and ((hovered(bounds) and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) or
+    const space = rl.IsKeyPressed(rl.KEY_SPACE) and !shiftDown();
+    return !blocked and enabled and ((hovered(bounds) and primaryPressed()) or
         (focused and !typing and (rl.IsKeyPressed(rl.KEY_ENTER) or space)));
 }
 pub fn activate(bounds: rl.Rectangle, name: []const u8, enabled: bool) bool {

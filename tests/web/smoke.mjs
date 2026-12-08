@@ -101,13 +101,13 @@ try {
       let chooserOpened = false;
       const recordChooser = () => { chooserOpened = true; };
       page.on('filechooser', recordChooser);
-      await click(832, 253); // Close the welcome dialog.
-      await click(676, 344); // The welcome dialog's Open audio button is gone.
+      await click(337, 253); // Close the welcome dialog inside the split preview pane.
+      await click(184, 342); // The welcome dialog's Open audio button is gone.
       page.off('filechooser', recordChooser);
       assert.equal(chooserOpened, false, 'the welcome dialog stays closed without audio');
     }
     const initialChooser = page.waitForEvent('filechooser', { timeout: 15000 });
-    const openAudio = rejectShader ? { x: 676, y: 344 } : { x: 665, y: 670 };
+    const openAudio = rejectShader ? { x: 184, y: 342 } : { x: 665, y: 670 };
     await canvas.click({ position: openAudio, delay: 100 });
     await (await initialChooser).setFiles({ name: 'initial.wav', mimeType: 'audio/wav', buffer: wav });
     await advance();
@@ -116,9 +116,16 @@ try {
     await advance();
     await page.keyboard.press('Space');
     await advance();
+    // Exercise click-to-drag panning in the default split Network workspace.
+    await page.mouse.move(700, 460);
+    await page.mouse.down();
+    await page.mouse.move(620, 410, { steps: 6 });
+    await page.mouse.up();
+    await advance();
+    await canvas.screenshot({ path: new URL(`network-${rejectShader}.png`, artifacts).pathname });
     // Save, replace and duplicate a preset: the old whole-library rollback
     // exhausted the web stack here even though compilation succeeded.
-    await click(270, 20); // Looks.
+    await click(375, 20); // Looks.
     await page.keyboard.down("PageDown");
     await advance();
     await page.keyboard.up("PageDown");
@@ -130,23 +137,22 @@ try {
     await canvas.screenshot({ path: new URL(`presets-after-${rejectShader}.png`, artifacts).pathname });
     await click(120, 606); // Load the saved look.
     assert.equal(await page.evaluate(() => window.marblingDraws), 0, 'marbling starts hidden');
-    await click(165, 20); // Layers.
+    await click(281, 20); // Layers.
     await click(25, 279); // Marbling visibility in the layer stack.
     assert.equal(await page.evaluate(() => window.marblingDraws > 0), !rejectShader, 'enabled marbling draws when its shader is available');
     await click(286, 279); // Solo Marbling.
     await page.mouse.move(850, 385);
     await advance();
     await canvas.screenshot({ path: new URL(`marbling-${rejectShader}.png`, artifacts).pathname });
-    await click(460, 20); // Settings.
+    await click(563, 20); // Settings.
     await click(160, 199); // Change the FPS limit before resetting it.
     await click(165, 98); // Reset all settings.
     await canvas.screenshot({ path: new URL(`reset-${rejectShader}.png`, artifacts).pathname });
     const marblingAfterReset = await page.evaluate(() => window.marblingDraws);
     await advance();
     assert.equal(await page.evaluate(() => window.marblingDraws), marblingAfterReset, 'reset hides marbling');
-    await click(554, 20); // Network.
-    await canvas.screenshot({ path: new URL(`network-${rejectShader}.png`, artifacts).pathname });
-    await click(554, 20);
+    await click(179, 20); // Toggle Network off to exercise full-canvas scene view.
+    await click(179, 20); // Toggle Network back on.
     // A real dropped PCM file also drives the analysis stack on the main loop.
     const chooser = page.waitForEvent('filechooser', { timeout: 15000 });
     await canvas.click({ position: { x: 665, y: 670 }, delay: 100 });

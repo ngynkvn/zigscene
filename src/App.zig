@@ -45,11 +45,20 @@ applied_window_opacity: f32 = -1,
 applied_fps_limit: i32 = -1,
 applied_always_on_top: ?bool = null,
 applied_exit_key: c_int = rl.rl.KEY_ESCAPE,
+quit_requested: bool = false,
 
 pub fn create(options: cli.Options) App {
     // Normal launches start opaque even if the previous session was translucent.
     if (!options.desktop_pet) Config.Shader.alpha_factor = 1;
     init.startup(options.desktop_pet);
+    if (pet.enabled) {
+        gui.Network.open = false;
+        gui.workspace.active_tab = .layers;
+    } else {
+        gui.Network.open = true;
+        gui.Network.setSplit(true);
+        gui.workspace.active_tab = .none;
+    }
     var app: App = .{ .renderer = .init() };
     app.applyWindowOpacity();
     app.applyFpsLimit();
@@ -73,7 +82,7 @@ pub fn destroy(self: *App) void {
 }
 
 pub fn run(self: *App) void {
-    while (!rl.WindowShouldClose()) self.frame();
+    while (!self.quit_requested and !rl.WindowShouldClose()) self.frame();
 }
 
 fn applyOptions(self: *App, options: cli.Options) void {
@@ -208,15 +217,21 @@ pub fn frame(self: *App) void {
 fn processPerformance(self: *App) bool {
     if (!Performance.supported or pet.enabled) return false;
     const requested = gui.takePerformanceRequest();
+    const super_down = rl.rl.IsKeyDown(rl.rl.KEY_LEFT_SUPER) or rl.rl.IsKeyDown(rl.rl.KEY_RIGHT_SUPER);
+    if (@import("builtin").os.tag == .macos and super_down and rl.isKeyPressed(.Q)) {
+        self.quit_requested = true;
+        return false;
+    }
+    const laptop_present = ui.commandDown() and ui.shiftDown() and rl.isKeyPressed(.F);
     if (self.performance.active) {
-        if (!rl.isKeyPressed(.ESCAPE) and !rl.isKeyPressed(.F11)) {
+        if (!rl.isKeyPressed(.ESCAPE) and !rl.isKeyPressed(.F11) and !laptop_present) {
             if (rl.isKeyPressed(.B)) self.performance.blackout = !self.performance.blackout;
             gui.cueShortcuts(&self.script, true);
             return false;
         }
         self.performance.leave();
     } else {
-        if (!requested and (gui.editingValue() or !rl.isKeyPressed(.F11))) return false;
+        if (!requested and (gui.editingValue() or (!rl.isKeyPressed(.F11) and !laptop_present))) return false;
         if (!self.performance.enter()) return false;
         gui.cancelInteraction(&self.audio, &self.script);
         self.input.halo_drag = false;
@@ -254,7 +269,10 @@ fn applyFpsLimit(self: *App) void {
 }
 
 fn applyExitKey(self: *App) void {
-    const key: c_int = if (self.performance.active or gui.editingValue() or Modulation.patch_ui.armed_channel != null) rl.rl.KEY_NULL else rl.rl.KEY_ESCAPE;
+    // Only compact desktop-pet mode quits on Esc; in the studio editor Esc
+    // cancels active interactions (menus, cables, selection, performance mode)
+    // without unexpectedly closing the window.
+    const key: c_int = if (pet.compact()) rl.rl.KEY_ESCAPE else rl.rl.KEY_NULL;
     if (key == self.applied_exit_key) return;
     rl.rl.SetExitKey(key);
     self.applied_exit_key = key;

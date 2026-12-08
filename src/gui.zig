@@ -22,7 +22,7 @@ pub const Tab = enum(c_int) { none, layers, looks, audio, settings };
 const ResizeMode = enum { none, width, height, both };
 
 pub const Workspace = struct {
-    active_tab: Tab = .layers,
+    active_tab: Tab = .none,
     previous_tab: Tab = .layers,
     devices_return_tab: ?Tab = null,
     scroll: f32 = 0,
@@ -81,6 +81,11 @@ pub fn resetWorkspace() void {
     workspace.scene_revision = null;
     Element.solo = null;
     StudioPanel.resetWorkspace();
+    Network.resetView();
+    if (!@import("core/desktop_pet.zig").enabled) {
+        Network.open = true;
+        workspace.active_tab = .none;
+    }
 }
 
 pub fn onTabChange(next: Tab) void {
@@ -108,6 +113,10 @@ pub fn toggleDevices() void {
     }
 }
 
+pub fn toggleTab(tab: Tab) void {
+    onTabChange(if (workspace.active_tab == tab) .none else tab);
+}
+
 pub fn togglePanel() void {
     onTabChange(if (workspace.active_tab == .none) workspace.previous_tab else .none);
 }
@@ -118,7 +127,7 @@ pub fn openLuaInspector() void {
 }
 
 pub fn editingValue() bool {
-    return Network.palette or fields.editing != null or StudioPanel.editingText() or workspace.path_entry;
+    return Network.isTyping() or fields.editing != null or StudioPanel.editingText() or workspace.path_entry;
 }
 
 /// End transient UI gestures before hiding the editor.
@@ -191,7 +200,11 @@ pub fn frame(audio: *AudioSession, script: *ScriptScene, eval: *@import("graph/E
         workspace.resize_mode = .none;
     }
     resizePanel();
-    Network.draw(sceneBounds(), eval, !workspace.path_entry and fields.editing == null and !StudioPanel.editingText());
+    workspace.welcome_open = !workspace.welcome_dismissed and !audio.hasFile() and !audio.captureActive();
+    const net_enabled = !workspace.path_entry and fields.editing == null and !StudioPanel.editingText() and !@import("core/debug.zig").pointerOverUi() and !(workspace.welcome_open and ui.hovered(welcomeBounds()));
+    if (Network.draw(sceneBounds(), eval, net_enabled)) |action| switch (action) {
+        .open_layers => onTabChange(.layers),
+    };
     drawHeader();
     if (workspace.active_tab != .none) drawPanel(script, audio);
     if (Player.draw(audio, dockBounds(), .{ .modal = workspace.path_entry, .devices_open = workspace.active_tab == .audio })) |action| switch (action) {
@@ -202,11 +215,10 @@ pub fn frame(audio: *AudioSession, script: *ScriptScene, eval: *@import("graph/E
         },
     };
     drawStatusBar(audio, script);
-    workspace.fit_visible = !Network.open and script.usesBuiltin() and (audio.hasFile() or audio.captureActive());
+    workspace.fit_visible = (!Network.open or Network.isSplit()) and script.usesBuiltin() and (audio.hasFile() or audio.captureActive());
     if (workspace.fit_visible and ui.button(fitBounds(), "Fit scene", false, true)) {
         workspace.fit_requested = true;
     }
-    workspace.welcome_open = !Network.open and !workspace.welcome_dismissed and !audio.hasFile() and !audio.captureActive();
     if (workspace.welcome_open) drawWelcome(audio);
     ui.blocked = false;
     if (workspace.path_entry) drawPathEntry(audio);
@@ -224,23 +236,28 @@ pub fn openAudio(audio: *AudioSession) void {
 }
 
 fn welcomeBounds() rl.Rectangle {
-    const scene = sceneBounds();
-    const w = @min(360, scene.width - 32);
+    const area = if (Network.open and Network.isSplit()) Network.previewBounds(sceneBounds()) else sceneBounds();
+    const w = std.math.clamp(area.width - 24, 228, 360);
     const h: f32 = 214;
-    return ui.rect(scene.x + (scene.width - w) / 2, scene.y + @max(0, (scene.height - h) / 2), w, h);
+    const x = std.math.clamp(area.x + (area.width - w) / 2, 12, @max(12, width() - w - 12));
+    return ui.rect(x, area.y + @max(8, (area.height - h) / 2), w, h);
 }
 
 fn drawWelcome(audio: *AudioSession) void {
     const box = welcomeBounds();
     const w = box.width;
+    const pad: f32 = if (w < 300) 16 else 28;
+    var title_buf: [256]u8 = undefined;
+    var sub_buf: [256]u8 = undefined;
+    var drop_buf: [256]u8 = undefined;
     ui.card(box);
-    ui.centered("Bring your scene to life", ui.rect(box.x, box.y + 30, w, 24), 21, ui.text);
-    ui.centered("Open a track or capture live audio.", ui.rect(box.x, box.y + 58, w, 18), 13, ui.muted);
-    if (ui.primaryButton(ui.rect(box.x + 28, box.y + 90, w - 56, 34), "Open audio", !workspace.path_entry)) openAudio(audio);
-    if (ui.secondaryButton(ui.rect(box.x + 28, box.y + 132, w - 56, 34), "Capture system audio", !workspace.path_entry and builtin.os.tag != .emscripten)) {
+    ui.centered(ui.fitted("Bring your scene to life", if (w < 290) 16 else 21, w - 44, &title_buf), ui.rect(box.x, box.y + 30, w, 24), if (w < 290) 16 else 21, ui.text);
+    ui.centered(ui.fitted("Open a track or capture live audio.", 13, w - 24, &sub_buf), ui.rect(box.x, box.y + 58, w, 18), 13, ui.muted);
+    if (ui.primaryButton(ui.rect(box.x + pad, box.y + 90, w - pad * 2, 34), "Open audio", !workspace.path_entry)) openAudio(audio);
+    if (ui.secondaryButton(ui.rect(box.x + pad, box.y + 132, w - pad * 2, 34), "Capture system audio", !workspace.path_entry and builtin.os.tag != .emscripten)) {
         audio.startCapture(.system, -1) catch onTabChange(.audio);
     }
-    ui.centered("You can also drop an MP3, WAV, OGG or FLAC.", ui.rect(box.x, box.y + 182, w, 18), 11, ui.muted);
+    ui.centered(ui.fitted("Drop an MP3, WAV, OGG or FLAC anywhere.", 11, w - 20, &drop_buf), ui.rect(box.x, box.y + 182, w, 18), 11, ui.muted);
     if (ui.iconButton(ui.rect(box.x + w - 34, box.y + 4, 28, 28), .close, "Close welcome dialog", false, !workspace.path_entry)) {
         workspace.welcome_dismissed = true;
         workspace.welcome_open = false;
@@ -275,24 +292,31 @@ fn drawHeader() void {
     inline for (.{ 8, 16, 22, 13, 6 }, 0..) |h, i| {
         ui.rounded(ui.rect(18 + @as(f32, @floatFromInt(i)) * 4, middle - @as(f32, h) / 2, 2, h), 1, ui.accent);
     }
-    const wide = width() >= 900;
+    const wide = width() >= 920;
     if (wide) ui.label("zigscene", 46, middle - 8, 15, ui.text);
-    // Tabs match left-to-right shortcuts 1-4.
+    // Network is the primary patch workspace; 1-4 toggle docked side drawers.
     const tabs = .{
-        .{ "Layers / 1", Tab.layers },
-        .{ "Looks / 2", Tab.looks },
-        .{ "Audio / 3", Tab.audio },
-        .{ "Settings / 4", Tab.settings },
+        .{ if (wide) "Layers / 1" else "Layers", Tab.layers },
+        .{ if (wide) "Looks / 2" else "Looks", Tab.looks },
+        .{ if (wide) "Audio / 3" else "Audio", Tab.audio },
+        .{ if (wide) "Settings / 4" else "Settings", Tab.settings },
     };
-    const tab_w: f32 = if (wide) 96 else 84;
-    const tab_x: f32 = if (wide) 132 else 50;
+    const net_w: f32 = if (wide) 98 else 78;
+    const tab_w: f32 = if (wide) 94 else 76;
+    const tab_x: f32 = if (wide) 132 else 46;
     ui.vline(tab_x - 10, middle - 10, 20, ui.divider);
+    const net_btn = ui.rect(tab_x, 6, net_w - 4, 28);
+    if (ui.button(net_btn, if (wide) "Network / N" else "Network", Network.open, true)) Network.toggle();
+    ui.tooltip(net_btn, "Toggle live node network workspace (N)");
+    const drawer_x = tab_x + net_w + 6;
+    ui.vline(drawer_x - 5, middle - 10, 20, ui.divider);
     inline for (tabs, 0..) |tab, i| {
-        const bounds = ui.rect(tab_x + @as(f32, @floatFromInt(i)) * tab_w, 6, tab_w - 4, 28);
-        if (ui.ghostButton(bounds, tab[0], workspace.active_tab == tab[1], true)) onTabChange(tab[1]);
+        const bounds = ui.rect(drawer_x + @as(f32, @floatFromInt(i)) * tab_w, 6, tab_w - 4, 28);
+        const active = workspace.active_tab == tab[1];
+        if (ui.ghostButton(bounds, tab[0], active, true)) toggleTab(tab[1]);
     }
-    if (width() >= 570 and ui.ghostButton(ui.rect(tab_x + 4 * tab_w, 6, 84, 28), "Network / N", Network.open, true)) Network.toggle();
-    if (ui.ghostButton(ui.rect(width() - 92, 6, 80, 28), if (workspace.active_tab == .none) "Panel / H" else "Hide / H", false, true)) {
+    const panel_btn_w: f32 = if (wide) 82 else 68;
+    if (ui.ghostButton(ui.rect(width() - panel_btn_w - 10, 6, panel_btn_w, 28), if (workspace.active_tab == .none) "Panel / H" else "Hide / H", false, true)) {
         togglePanel();
     }
 }
@@ -428,7 +452,7 @@ fn drawStatusBar(audio: *AudioSession, script: *ScriptScene) void {
         right -= 66;
         const bounds = ui.rect(right, y, 66, h);
         if (ui.ghostButton(bounds, "Present", false, true)) workspace.performance_requested = true;
-        ui.tooltip(bounds, "F11 Present / Esc Return / B Blackout / 1-4 Cues");
+        ui.tooltip(bounds, if (builtin.os.tag == .macos) "Cmd+Shift+F or F11 Present / Esc Return / B Blackout / 1-4 Cues" else "F11 or Ctrl+Shift+F Present / Esc Return / B Blackout / 1-4 Cues");
         right -= 8;
     }
     if (!config.Interface.show_player) {
@@ -461,7 +485,16 @@ fn drawStatusBar(audio: *AudioSession, script: *ScriptScene) void {
     }
     if (right > left_x + 24) {
         var hint: [256]u8 = undefined;
-        const message = if (State.history.notice.len > 0) State.history.notice else "Right-click any control to reset";
+        const default_hint: [:0]const u8 = if (Network.open)
+            (if (builtin.os.tag == .macos)
+                "Drag canvas or two-finger swipe to pan · Cmd+scroll or +/- zoom · Tab or double-click to add"
+            else
+                "Drag canvas to pan · Scroll or +/- zoom · Tab or double-click to add · F fit")
+        else if (builtin.os.tag == .macos)
+            "Drag scene to tilt · N Network · Ctrl+click or reset arrow to restore defaults"
+        else
+            "Drag scene to tilt · N Network · Right-click any control to reset";
+        const message = if (State.history.notice.len > 0) State.history.notice else default_hint;
         ui.label(ui.fitted(message, 12, right - left_x - 8, &hint), left_x, bar.y + 6, 12, ui.muted);
     }
 }
@@ -708,7 +741,8 @@ pub fn sceneBounds() rl.Rectangle {
 }
 
 fn fitBounds() rl.Rectangle {
-    return ui.rect(width() - 96, geometry.panel_top + 10, 84, 26);
+    const area = if (Network.open and Network.isSplit()) Network.previewBounds(sceneBounds()) else sceneBounds();
+    return ui.rect(area.x + area.width - 94, geometry.panel_top + 10, 84, 26);
 }
 
 pub const cueShortcuts = StudioPanel.cueShortcuts;

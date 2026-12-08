@@ -396,6 +396,18 @@ pub const Graph = struct {
         return id;
     }
 
+    pub fn duplicateNode(self: *Graph, id: u16) ?u16 {
+        const idx = self.findById(id) orelse return null;
+        const src = self.nodes[idx];
+        if (src.kind == .output) return null;
+        const copy_id = self.addNode(src.kind, src.x + 36, src.y + 36) orelse return null;
+        const dst = self.nodePtr(copy_id).?;
+        dst.params = src.params;
+        dst.bypass = src.bypass;
+        dst.sync_host = false;
+        return copy_id;
+    }
+
     pub fn removeNode(self: *Graph, id: u16) bool {
         const idx = self.findById(id) orelse return false;
         // Never allow removing the Output sink.
@@ -788,6 +800,13 @@ test "graph enforces port types, rejects cycles, cleans up on node removal, and 
 
     // Removing Output sink is forbidden.
     try std.testing.expect(!g.removeNode(out));
+    // Duplicating a non-output node copies parameters independently; Output cannot be duplicated.
+    try std.testing.expectEqual(@as(?u16, null), g.duplicateNode(out));
+    const glow_copy = g.duplicateNode(glow).?;
+    try std.testing.expect(glow_copy != glow);
+    try std.testing.expectEqual(NodeKind.fx_glow, g.nodePtr(glow_copy).?.kind);
+    try std.testing.expect(!g.nodePtr(glow_copy).?.sync_host);
+    try std.testing.expect(g.removeNode(glow_copy));
     // Removing glow removes incident wires and param_mods cleanly.
     try std.testing.expect(g.removeNode(glow));
     try std.testing.expectEqual(@as(usize, 0), g.param_mod_count);

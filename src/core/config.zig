@@ -1,10 +1,11 @@
+const builtin = @import("builtin");
 const Vector3 = @import("../ext/vector.zig").Vector3;
 const controls = @import("../gui/controls.zig");
 const rl = @import("../raylib.zig");
 
 pub const Window = struct {
-    pub const width = 1024;
-    pub const height = 768;
+    pub const width = if (builtin.os.tag == .emscripten) 1024 else 1280;
+    pub const height = if (builtin.os.tag == .emscripten) 768 else 800;
     pub const title = "zigscene";
     pub var always_on_top: bool = false;
     pub var fps_limit: f32 = 0;

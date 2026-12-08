@@ -24,6 +24,5 @@ pub fn leave(self: *Performance) void {
     if (!supported) return;
     if (self.restore_windowed and rl.IsWindowState(rl.FLAG_BORDERLESS_WINDOWED_MODE)) rl.ToggleBorderlessWindowed();
     rl.ShowCursor();
-    rl.SetExitKey(rl.KEY_ESCAPE);
     self.* = .{};
 }

@@ -821,7 +821,7 @@ fn drawLayerColors(scene: *Scene, layer: Element, view: rl.Rectangle, start_y: f
         for (pointers, [_][:0]const u8{ "Hue", "Saturation", "Brightness" }, 0..) |pointer, label, j| {
             y += fields.fieldWithMod(fields.color_base + i * 3 + j, label, pointer, .{ 0, if (j == 0) 359 else 1 }, view, y, j == 0);
         }
-        ui.label("Swatches: click to apply, right-click to save", view.x + 4, y + 2, 11, ui.muted);
+        ui.label("Swatches: click to apply, right/Ctrl-click to save", view.x + 4, y + 2, 11, ui.muted);
         const size = (view.width - 8 * 4) / 8;
         for (Presets.store.swatches, 0..) |swatch, j| {
             const bounds = ui.rect(view.x + 4 + @as(f32, @floatFromInt(j)) * (size + 4), y + 22, size, 26);
@@ -829,12 +829,12 @@ fn drawLayerColors(scene: *Scene, layer: Element, view: rl.Rectangle, start_y: f
             ui.framed(bounds, 3, rl.ColorFromHSV(swatch[0], swatch[1], swatch[2]), if (pointed) ui.text else ui.hairline);
             if (!pointed) continue;
             ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
-            if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT)) {
+            if (ui.secondaryPressed()) {
                 state.color_notice = "Swatch saved.";
                 Presets.saveSwatch(j, .{ entry.h.*, entry.s.*, entry.v.* }) catch {
                     state.color_notice = "Could not save swatch; previous color kept.";
                 };
-            } else if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) {
+            } else if (ui.primaryPressed()) {
                 for (pointers, swatch) |pointer, value| if (!State.locked(pointer, scene)) {
                     pointer.* = value;
                 };
@@ -869,7 +869,7 @@ fn drawCues(view: rl.Rectangle, y: f32) void {
                 return;
             };
             state.notice = "Cue assigned. Launch via F1-F4 or status bar.";
-        } else if (can_edit and !ui.blocked and assignment != null and ui.hovered(bounds) and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT)) {
+        } else if (can_edit and !ui.blocked and assignment != null and ui.hovered(bounds) and ui.secondaryPressed()) {
             Presets.saveCue(slot, null) catch {
                 state.notice = "Could not clear cue assignment.";
                 return;

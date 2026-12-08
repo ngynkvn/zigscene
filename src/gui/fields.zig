@@ -112,7 +112,7 @@ pub fn scalarRowWithMod(
         ui.label(number, box.x + box.width - 8 - ui.textWidth(number, 12), box.y + 6, 12, if (locked) ui.faint else ui.text);
         if (over_box) {
             ui.requestCursor(rl.MOUSE_CURSOR_IBEAM);
-            if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) startEditing(id, value.*);
+            if (ui.primaryPressed()) startEditing(id, value.*);
         }
     }
     if (focused and !was_editing and editing == null and rl.IsKeyPressed(rl.KEY_ENTER)) startEditing(id, value.*);
@@ -125,7 +125,7 @@ pub fn scalarRowWithMod(
         ui.tooltip(box, "Enter a value; arrow keys adjust; Shift for finer steps");
         if (modified) ui.tooltip(reset, "Reset this value to its default");
     }
-    if (row_enabled and ui.hovered(ui.rect(view.x, y, view.width, geometry.row_height)) and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT)) {
+    if (row_enabled and ui.hovered(ui.rect(view.x, y, view.width, geometry.row_height)) and ui.secondaryPressed()) {
         reset_requested = true;
         editing = null;
     }
@@ -177,7 +177,7 @@ pub fn fieldWithMod(id: usize, label: [:0]const u8, value: *f32, range: [2]f32, 
         const armed = Modulation.patch_ui.armed_channel != null;
         const badge_label: [:0]const u8 = if (primary) |r| r.channel.shortTag() else "~";
         const over_badge = visible and ui.hovered(badge);
-        if (over_badge and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT)) {
+        if (over_badge and ui.secondaryPressed()) {
             Modulation.matrix.removeForTarget(idx);
             if (expanded) Modulation.patch_ui.expanded_target = null;
             badge_consumed_right = true;
@@ -350,7 +350,7 @@ pub fn sliderWithMod(id: usize, bounds: rl.Rectangle, value: *f32, min: f32, max
         value.* = std.math.clamp(value.*, min, max);
     }
     const over = enabled and ui.hovered(bounds);
-    if (over and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and active_slider == null) {
+    if (over and ui.primaryPressed() and active_slider == null) {
         active_slider = id;
         editing = null;
     }

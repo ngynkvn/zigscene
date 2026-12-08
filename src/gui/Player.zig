@@ -93,7 +93,7 @@ fn loopButton(audio: *AudioSession, bounds: rl.Rectangle, enabled: bool, compact
     const has_a = audio.loop.a != null;
     const active = audio.loop.active();
     if (ui.button(bounds, loopLabel(audio.loop, compact), has_a, enabled)) audio.stepLoop();
-    if (enabled and has_a and ui.hovered(bounds) and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT)) audio.clearLoop();
+    if (enabled and has_a and ui.hovered(bounds) and ui.secondaryPressed()) audio.clearLoop();
     ui.tooltip(bounds, if (active)
         "Clear A-B loop (L or right-click)"
     else if (has_a)
@@ -291,7 +291,7 @@ fn drawWaveformScrubber(audio: *AudioSession, bounds: rl.Rectangle, timer: bool)
     const duration = audio.timeLength();
     const mouse = ui.mousePosition();
     const hovering = ui.hovered(bounds) and duration > 0 and bounds.width > 0;
-    if (hovering and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and fields.active_slider == null) {
+    if (hovering and ui.primaryPressed() and fields.active_slider == null) {
         fields.active_slider = fields.seek_id;
         seeking = true;
         fields.editing = null;

@@ -2,13 +2,12 @@
 const std = @import("std");
 const processor = @import("../audio/processor.zig");
 const config = @import("config.zig");
-const geometry = @import("../gui/geometry.zig");
+const gui = @import("../gui.zig");
 const ui = @import("../gui/theme.zig");
 const rl = @import("../raylib.zig");
 
 const panel_width: f32 = 280;
 const panel_height: f32 = 186;
-const panel_margin: f32 = 16;
 var visible = false;
 
 pub const Timings = struct {
@@ -41,34 +40,72 @@ pub fn record(timings: Timings) void {
     }
 }
 
-// Sits left of the canvas's Fit scene button rather than on top of it.
-fn badgeBounds() rl.Rectangle {
-    return ui.rect(@max(12, ui.width() - 300), geometry.panel_top + 10, 196, 26);
+const Layout = struct { badge: rl.Rectangle, panel: rl.Rectangle };
+
+fn computeLayout(scene: rl.Rectangle, preview: rl.Rectangle, network_open: bool, network_split: bool) Layout {
+    if (network_open) {
+        // Stay clear of the Network toolbar (top) and Node Inspector (right).
+        const area = if (network_split) preview else scene;
+        const bottom_pad: f32 = if (network_split) 10 else 28;
+        const max_w = @max(120, @min(area.width, scene.width) - 20);
+        const badge_w = @min(@as(f32, 196), max_w);
+        const badge_h: f32 = 26;
+        const badge_x = area.x + 10;
+        const badge_y = @max(area.y + 42, area.y + area.height - badge_h - bottom_pad);
+        const p_w = @min(panel_width, @max(@min(@as(f32, 180), scene.width - 20), area.width - 20));
+        const p_y = @max(area.y + 42, badge_y - panel_height - 8);
+        return .{
+            .badge = ui.rect(badge_x, badge_y, badge_w, badge_h),
+            .panel = ui.rect(badge_x, p_y, p_w, panel_height),
+        };
+    }
+    // Plain Scene view: sits left of the canvas's Fit scene button, or below it when narrow.
+    const badge_w = @min(@as(f32, 196), @max(120, scene.width - 24));
+    const p_w = @min(panel_width, @max(180, scene.width - 24));
+    if (scene.width >= 312) {
+        return .{
+            .badge = ui.rect(scene.x + scene.width - 300, scene.y + 10, 196, 26),
+            .panel = ui.rect(@max(scene.x + 12, scene.x + scene.width - p_w - 12), scene.y + 44, p_w, panel_height),
+        };
+    }
+    return .{
+        .badge = ui.rect(@max(scene.x + 12, scene.x + scene.width - badge_w - 10), scene.y + 42, badge_w, 26),
+        .panel = ui.rect(@max(scene.x + 12, scene.x + scene.width - p_w - 10), scene.y + 76, p_w, panel_height),
+    };
 }
 
-fn panelBounds() rl.Rectangle {
-    return ui.rect(@max(panel_margin, ui.width() - panel_width - 12), geometry.panel_top + 44, panel_width, panel_height);
+fn currentLayout() Layout {
+    const scene = gui.sceneBounds();
+    return computeLayout(scene, gui.Network.previewBounds(scene), gui.Network.open, gui.Network.isSplit());
 }
 
 pub fn pointerOverUi() bool {
-    return ((config.Interface.show_fps or visible) and ui.hovered(badgeBounds())) or (visible and ui.hovered(panelBounds()));
+    if (gui.workspace.path_entry) return false;
+    const box = currentLayout();
+    return ((config.Interface.show_fps or visible) and ui.hovered(box.badge)) or (visible and ui.hovered(box.panel));
 }
 
 pub fn frame() void {
-    if (rl.isKeyPressed(.D)) visible = !visible;
+    if (!ui.commandDown() and rl.isKeyPressed(.D)) visible = !visible;
 }
 
 pub fn render() void {
-    if (!config.Interface.show_fps and !visible) return;
-    const badge = badgeBounds();
+    if (gui.workspace.path_entry or (!config.Interface.show_fps and !visible)) return;
+    const box = currentLayout();
+    const badge = box.badge;
     ui.card(badge);
     var counter_buffer: [64]u8 = undefined;
-    const counter = std.mem.printSentinel(&counter_buffer, "{d} FPS   {d:.1} ms   / D", .{ rl.GetFPS(), rl.GetFrameTime() * 1000 }, 0) catch return;
+    const counter = if (badge.width >= 170)
+        std.mem.printSentinel(&counter_buffer, "{d} FPS   {d:.1} ms   / D", .{ rl.GetFPS(), rl.GetFrameTime() * 1000 }, 0) catch return
+    else
+        std.mem.printSentinel(&counter_buffer, "{d} FPS / D", .{rl.GetFPS()}, 0) catch return;
     if (ui.button(badge, counter, visible, true)) visible = !visible;
     if (!visible) return;
-    const panel = panelBounds();
+    const panel = box.panel;
     ui.card(panel);
-    ui.label("Debug  /  D to close", panel.x + 12, panel.y + 12, 14, ui.text);
+    var fit_buf: [256]u8 = undefined;
+    const text_w = @max(40, panel.width - 24);
+    ui.label(ui.fitted("Debug  /  D to close", 14, text_w, &fit_buf), panel.x + 12, panel.y + 12, 14, ui.text);
 
     const mouse = rl.GetMousePosition();
     const delta = rl.GetMouseDelta();
@@ -79,13 +116,14 @@ pub fn render() void {
     drawLine(panel, 104, "Mouse: {d:.0}, {d:.0}  Move: {d:.0}, {d:.0}", .{ mouse.x, mouse.y, delta.x, delta.y });
     drawLine(panel, 126, "Wheel: {d:.1}, {d:.1}  Left: {}", .{ wheel.x, wheel.y, rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT) });
     drawLine(panel, 148, "Audio RMS: {d:.3}  Beat: {}", .{ processor.rms_energy, processor.on_beat });
-    ui.label("CPU timings; wait includes the FPS limit", panel.x + 12, panel.y + 172, 10, ui.muted);
+    ui.label(ui.fitted("CPU timings; wait includes the FPS limit", 10, text_w, &fit_buf), panel.x + 12, panel.y + 172, 10, ui.muted);
 }
 
 fn drawLine(panel: rl.Rectangle, y: f32, comptime format: []const u8, args: anytype) void {
     var buffer: [128]u8 = undefined;
+    var fit_buf: [256]u8 = undefined;
     const line = std.mem.printSentinel(&buffer, format, args, 0) catch return;
-    ui.label(line, panel.x + 12, panel.y + y, 12, ui.text);
+    ui.label(ui.fitted(line, 12, @max(40, panel.width - 24), &fit_buf), panel.x + 12, panel.y + y, 12, ui.text);
 }
 
 test "debug timings average over each quarter-second window and reset" {
@@ -116,4 +154,30 @@ test "debug timings average over each quarter-second window and reset" {
     try std.testing.expectApproxEqAbs(@as(f64, 30), displayed.scene, 0.0001);
     try std.testing.expectApproxEqAbs(@as(f64, 40), displayed.ui, 0.0001);
     try std.testing.expectApproxEqAbs(@as(f64, 60), displayed.present, 0.0001);
+}
+
+test "debug overlay stays clear of the Network toolbar and Node Inspector" {
+    const scene = ui.rect(0, 40, 1280, 636);
+    const preview = ui.rect(0, 40, 461, 636);
+    const toolbar_bottom: f32 = 40 + 34;
+
+    // Split Network mode: stays inside the left live preview pane, clear of toolbar and right Network area.
+    const split_box = computeLayout(scene, preview, true, true);
+    try std.testing.expect(split_box.badge.x + split_box.badge.width <= preview.x + preview.width);
+    try std.testing.expect(split_box.panel.x + split_box.panel.width <= preview.x + preview.width);
+    try std.testing.expect(split_box.badge.y >= toolbar_bottom);
+    try std.testing.expect(split_box.panel.y >= toolbar_bottom);
+
+    // Overlay Network mode: stays at bottom-left, below the toolbar and left of the 240px right inspector.
+    const overlay_box = computeLayout(scene, scene, true, false);
+    try std.testing.expect(overlay_box.badge.y >= toolbar_bottom);
+    try std.testing.expect(overlay_box.panel.y >= toolbar_bottom);
+    try std.testing.expect(overlay_box.panel.x + overlay_box.panel.width <= scene.x + scene.width - 240);
+
+    // Plain Scene mode: sits left of Fit scene when wide, and below Fit scene when narrow.
+    const plain_wide = computeLayout(scene, scene, false, false);
+    try std.testing.expect(plain_wide.badge.x + plain_wide.badge.width <= scene.x + scene.width - 94);
+    const narrow_scene = ui.rect(320, 40, 260, 400);
+    const plain_narrow = computeLayout(narrow_scene, narrow_scene, false, false);
+    try std.testing.expect(plain_narrow.badge.y >= narrow_scene.y + 36);
 }

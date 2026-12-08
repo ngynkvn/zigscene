@@ -164,7 +164,8 @@ pub fn main() !void {
     const io = std.Io.Threaded.global_single_threaded.io();
     try std.Io.Dir.cwd().createDirPath(io, ".tmp/ui-review");
     for (0..30) |_| app.frame();
-    try screenshot(".tmp/ui-review/welcome.png");
+    if (!gui.Network.open or !gui.Network.isSplit()) return error.NetworkDefaultFailed;
+    try screenshot(".tmp/ui-review/welcome-network.png");
     if (app.audio.hasFile() or app.audio.isFilePlaying()) return error.UnexpectedStartupAudio;
     try writeTestTrack(".tmp/ui-review/test-sweep.wav");
     app.audio.playFile(".tmp/ui-review/test-sweep.wav");
@@ -177,6 +178,14 @@ pub fn main() !void {
     if (app.audio.isFilePlaying()) return error.PlaybackShortcutFailed;
     key(&app, rl.KEY_SPACE);
     if (!app.audio.isFilePlaying()) return error.PlaybackShortcutFailed;
+    // Exercise click-to-drag panning, operator add, and node inspector in the default Split Network workspace.
+    drag(&app, .{ .x = 900, .y = 560 }, .{ .x = 800, .y = 500 });
+    try screenshot(".tmp/ui-review/network-split.png");
+    // Toggle Network off to verify full-scene editing, tab navigation, and keyboard focus.
+    key(&app, rl.KEY_N);
+    if (gui.Network.open) return error.NetworkDidNotClose;
+    rl.SetWindowSize(1024, 768);
+    app.frame();
     gui.onTabChange(.looks);
     app.frame();
     click(&app, 160, 222); // Pulse starter card.
@@ -242,13 +251,21 @@ pub fn main() !void {
     try screenshot(".tmp/ui-review/kaleido-ink.png");
     key(&app, rl.KEY_N);
     if (!gui.Network.open) return error.NetworkDidNotOpen;
+    gui.Network.setSplit(true);
     for (0..8) |_| app.frame();
     try screenshot(".tmp/ui-review/network.png");
-    click(&app, 30, 57);
+    const net_left = @round(gui.sceneBounds().width * 0.36);
+    click(&app, net_left + 30, 57); // + Add in Split Network toolbar.
     if (!gui.Network.palette) return error.OperatorPaletteDidNotOpen;
     const before = graph.node_count;
     key(&app, rl.KEY_ENTER);
     if (graph.node_count != before + 1) return error.OperatorNotAdded;
+    for (0..4) |_| app.frame();
+    try screenshot(".tmp/ui-review/network-inspector.png");
+    key(&app, rl.KEY_D);
+    for (0..4) |_| app.frame();
+    try screenshot(".tmp/ui-review/network-debug.png");
+    key(&app, rl.KEY_D);
     State.history.undo(&app.script);
     if (graph.node_count != before) return error.OperatorUndoFailed;
     key(&app, rl.KEY_N);
