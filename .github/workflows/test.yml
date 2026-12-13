@@ -2,6 +2,11 @@ name: Zig Build and Test
 on:
   push:
     branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -104,3 +109,50 @@ jobs:
         with:
           name: zigscene-web-check
           path: .tmp/web-check
+
+  deploy-web:
+    name: Publish Zigscene to GitHub Pages
+    needs: web-build
+    if: github.repository == 'ngynkvn/zigscene' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+    concurrency:
+      group: zigscene-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: wasm
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: zigscene-web
+          path: ${{ runner.temp }}/web
+
+      - name: Update the Pages branch and request publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A slow build or a rerun of an old commit must not roll back the site.
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "A newer commit is on main. Skipping this deployment."
+            exit 0
+          fi
+          for file in index.html index.js index.wasm; do
+            test -s "$RUNNER_TEMP/web/$file"
+            cp "$RUNNER_TEMP/web/$file" "$file"
+          done
+          git add index.html index.js index.wasm
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Deploy Zigscene from $GITHUB_SHA"
+            git push origin HEAD:wasm
+          fi
+
+          # Pushes with GITHUB_TOKEN do not trigger branch-based Pages builds.
+          # Request one explicitly, even when retrying an unchanged bundle.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
