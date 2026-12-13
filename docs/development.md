@@ -115,8 +115,9 @@ On pushes to `main`, [CI](../.github/workflows/test.yml) publishes the web
 bundle to [GitHub Pages](https://ngynkvn.github.io/zigscene/) after validation
 and both Chromium smoke checks pass. The deploy job copies the tested
 `index.html`, `index.js` and `index.wasm` into the root of the existing
-`wasm` branch and explicitly requests a Pages build. Keep Pages configured
-to serve that branch from `/`.
+`wasm` branch. It waits for Pages to publish that commit and requests a build
+if one does not start automatically. Keep Pages configured to serve the root of
+the `wasm` branch.
 
 To redeploy, run **Zig Build and Test** from the Actions tab on `main`.
 Older revisions and other branches cannot publish.

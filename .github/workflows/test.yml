@@ -131,7 +131,7 @@ jobs:
           name: zigscene-web
           path: ${{ runner.temp }}/web
 
-      - name: Update the Pages branch and request publication
+      - name: Publish and verify the Pages build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -153,6 +153,31 @@ jobs:
             git push origin HEAD:wasm
           fi
 
-          # Pushes with GITHUB_TOKEN do not trigger branch-based Pages builds.
-          # Request one explicitly, even when retrying an unchanged bundle.
-          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
+          # Pages may start automatically on the branch update. Only request
+          # a build if none appears, or if retrying a failed deployment.
+          pages="repos/$GITHUB_REPOSITORY/pages/builds"
+          target=$(git rev-parse HEAD)
+          for attempt in {1..60}; do
+            build=$(gh api "$pages/latest" --jq '[.commit, .status] | @tsv')
+            read -r commit status <<< "$build"
+            if [[ "$commit" == "$target" ]]; then
+              case "$status" in
+                built)
+                  echo "Published $target to https://ngynkvn.github.io/zigscene/"
+                  exit 0
+                  ;;
+                errored)
+                  if (( attempt > 4 )); then
+                    echo "::error::Pages build failed for $target"
+                    exit 1
+                  fi
+                  ;;
+              esac
+            fi
+            if (( attempt == 4 )) && [[ "$commit" != "$target" || "$status" == errored ]]; then
+              gh api --method POST "$pages"
+            fi
+            sleep 5
+          done
+          echo "::error::Timed out waiting for Pages to publish $target"
+          exit 1
