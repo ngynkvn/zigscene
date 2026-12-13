@@ -116,9 +116,6 @@ pub fn frame(self: *App) void {
     if (!self.performance.active and !performance_changed) input_mod.process(&self.input, &self.audio, &self.script);
     const width = rl.GetScreenWidth();
     const height = rl.GetScreenHeight();
-    if (width > 0 and height > 0 and (width != self.renderer.scene_texture.texture.width or height != self.renderer.scene_texture.texture.height)) {
-        self.renderer.resize(width, height);
-    }
     _ = processor.update(dt);
     self.motion.update(dt, processor.rms_energy, processor.on_beat);
     Signals.bus.update(dt, .{
@@ -128,7 +125,7 @@ pub fn frame(self: *App) void {
         .energy = self.motion.energy,
         .pulse = self.motion.pulse,
     });
-    self.graph_eval.stepSignals(&GraphMod.active, &Signals.bus, dt);
+    const order = self.graph_eval.stepSignals(&GraphMod.active, &Signals.bus, dt);
     const viewport = self.updateViewport(dt);
     const mouse = rl.GetMousePosition();
     const scene_only = pet.compact() or self.performance.active;
@@ -193,7 +190,8 @@ pub fn frame(self: *App) void {
     var graph_scene = scene;
     graph_scene.viewport = .{ .target_width = canvas_w, .target_height = canvas_h };
     graph_scene.center = graph_scene.viewport.center();
-    const output_tex = self.graph_eval.render(&GraphMod.active, .{
+    const output_tex = self.graph_eval.render(&GraphMod.active, order.slice(), .{
+        .previews = !scene_only and gui.Network.open,
         .dt = dt,
         .time = self.elapsed,
         .frame = graph_scene,
@@ -289,9 +287,8 @@ fn applyWindowOpacity(self: *App) void {
 
 /// Slides the scene clear of the side panel; frame-rate independent.
 fn updateViewport(self: *App, dt: f32) Viewport {
-    const texture = self.renderer.scene_texture.texture;
-    const target_width: f32 = @floatFromInt(texture.width);
-    const target_height: f32 = @floatFromInt(texture.height);
+    const target_width: f32 = @floatFromInt(@max(1, rl.GetScreenWidth()));
+    const target_height: f32 = @floatFromInt(@max(1, rl.GetScreenHeight()));
     if (pet.compact() or self.performance.active) {
         self.scene_left = 0;
         return .{ .target_width = target_width, .target_height = target_height };

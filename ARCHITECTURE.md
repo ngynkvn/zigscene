@@ -102,7 +102,7 @@ native buffer configuration with a single buffer while preserving scene detail.
 | [`src/graphics/layer.zig`](src/graphics/layer.zig) | Layer names, visibility toggles and setting prefixes |
 | [`src/graphics/Viewport.zig`](src/graphics/Viewport.zig) | Available canvas: 2D offset, fitted 3D projection, slide easing |
 | [`src/graphics/Motion.zig`](src/graphics/Motion.zig) | Frame-rate independent energy/beat envelope |
-| [`src/shader/shader.zig`](src/shader/shader.zig) | Scene texture and embedded GLSL shader lifetime |
+| [`src/shader/shader.zig`](src/shader/shader.zig) | Embedded GLSL programs and uniforms |
 | [`src/gui.zig`](src/gui.zig) | Tabs, panel scrolling and resizing, and dialog coordination |
 | [`src/gui/Player.zig`](src/gui/Player.zig) | Player dock, queue transport, repeat, A/B loop markers, volume and seek waveform |
 | [`src/gui/fields.zig`](src/gui/fields.zig) | Shared sliders, value rows and edit state |
@@ -138,7 +138,7 @@ wraps, or stops cleanly while keeping the active track if a queued file fails.
 
 ### Live analysis
 
-File analysis uses raylib's mixed-audio callback. Live capture uses a thin C
+File analysis uses raylib's mixed-audio callback. The build sets the mixer and capture rate to the same 44,100 Hz so FFT bin frequencies follow the analysis configuration across output devices. Live capture uses a thin C
 miniaudio adapter; `capture.zig` bridges it into Zig. `SampleQueue` transfers
 stereo PCM into fixed 1,024-frame blocks so device callbacks do not execute FFT,
 GUI, Lua, or GPU work. Switching sources resets analysis state. The render
@@ -162,8 +162,8 @@ Sharp RMS increases bypass waveform and motion attack smoothing on their first
 analyzed frame, including before beat history has warmed up. Near-silent noise
 does not open this attack path; holding Shift+Space keeps the requested heavy waveform
 smoothing. Motion applies attack/release smoothing to gradual swells/decays,
-gain/compression and an exponential beat pulse. The halo uses a 12 ms attack and
-90 ms release instead of delaying rises with its decay filter.
+gain/compression and an exponential beat pulse. The halo takes the peak of each group of three bins from 1 through 288,
+with a 12 ms attack and 90 ms release.
 Lua gets copies of these values in reused Lua tables, including smoothed
 mono samples and the first half of the linear FFT magnitude array. Lua never
 receives pointers into the audio queue.
@@ -425,4 +425,6 @@ Keep Lua errors inside C and graphics lifetime/state management inside Zig.
 
 The render thread updates the signal bus in `src/modular/Signals.zig` after audio analysis. The host modulation matrix applies temporary values during scene rendering and restores base values before drawing controls or saving state. The active graph in `src/graph/Graph.zig` owns stable node IDs, typed wires, parameter routes, positions and the display selection. Cycle checks cover both wires and parameter dependencies.
 
-`src/graph/Eval.zig` evaluates signals and renders visual operators in dependency order. The Scene Layers operator consumes the existing layer and Lua draw paths. `TexturePool.zig` owns node render targets and feedback history. The network editor (`src/gui/NodeCanvas.zig`) opens by default in a resizable Split workspace alongside the live output preview, reads completed textures and signal history after rendering, supports click-to-drag canvas panning, macOS two-finger trackpad navigation, drag-or-click cable patching, and an inline node/modulation inspector. Undo and presets capture the graph model separately from transient GPU resources.
+`src/graph/Eval.zig` evaluates signals and renders visual operators in dependency order. The Scene Layers operator consumes the existing layer and Lua draw paths. `TexturePool.zig` owns node render targets and feedback history. The two passes share one topological order per frame. When the network is hidden, rendering follows dependencies from Output and the optional View node. Disconnected visuals pause until they are needed again. With the network visible, all cards receive live previews. Feedback zoom, rotation and trail persistence scale with elapsed time relative to a 60 Hz reference, capped at 100 ms per frame. Signal plots share the same 30 Hz clock.
+
+The network editor (`src/gui/NodeCanvas.zig`) opens by default in a resizable Split workspace alongside the live output preview, reads completed textures and signal history after rendering, supports click-to-drag canvas panning, macOS two-finger trackpad navigation, drag-or-click cable patching, and an inline node/modulation inspector. Undo and presets capture the graph model separately from transient GPU resources.

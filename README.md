@@ -8,7 +8,7 @@ audio, patch the music into visual effects, or write a Lua scene.
 
 ![Neon Club Stack playing a track, with a green halo around a blue wireframe sphere](docs/assets/neon-club.jpg)
 
-Choose **Looks → Modular TOP patches → Neon Club Stack** for this starter. **Kaleido Ink** uses the bass signal to shift the color of a mirrored ink pattern. Press **N** to see the patch while the track plays.
+Choose **Looks → Modular TOP patches → Neon Club Stack** for this starter. **Kaleido Ink** uses the bass signal to shift the color of a mirrored ink pattern. Press **N** to switch between Network and the full scene while the track plays.
 
 | Kaleido Ink during playback | The same patch in Network view |
 | --- | --- |
@@ -19,9 +19,10 @@ Choose **Looks → Modular TOP patches → Neon Club Stack** for this starter. *
 1. [Download a release](#download-a-release) or [build from source](#build-from-source).
 2. Choose **Open audio** or **Capture system audio**. You can also
    drop an MP3, WAV, or OGG onto the window.
-3. Choose **Calm**, **Pulse**, or **Bubble Sculpture** in **Looks / 2**, then tune a layer
+3. In **Network**, click **+ FX**, choose **Glow**, and adjust **Intensity** while the track plays. Use **Bypass** to compare.
+4. Choose **Calm**, **Pulse**, or **Bubble Sculpture** in **Looks / 2**, then tune a layer
    in **Layers / 1**. **Looks / 2** has programmable Lua examples.
-4. Choose **Save as** to keep a look. **Undo / Redo** includes switching looks.
+5. Choose **Save as** to keep a look. **Undo / Redo** includes switching looks.
 
 The editor adapts to small windows, keeps the scene clear of the controls, and
 includes keyboard focus, visible resets, and full HSV colors with saved swatches.

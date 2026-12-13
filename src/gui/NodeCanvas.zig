@@ -41,10 +41,13 @@ var previous: V = .{};
 var query: [40]u8 = @splat(0);
 var query_len: usize = 0;
 var menu_index: usize = 0;
+var menu_first: usize = 0;
+var insert_fx = false;
 var menu_anchor: V = .{};
 var insertion: V = .{};
 var notice: [:0]const u8 = "";
 var fit_next = true;
+var last_network_size: V = .{};
 var inspector_scroll: f32 = 0;
 var last_empty_click_time: f64 = -10;
 var last_empty_click_pos: V = .{};
@@ -142,7 +145,7 @@ fn world(view: Rect, p: V) V {
 }
 fn zoomAt(view: Rect, pivot: V, steps: f32) void {
     const anchor = world(view, pivot);
-    zoom = std.math.clamp(zoom * std.math.pow(f32, 1.14, steps), 0.15, 2.0);
+    zoom = std.math.clamp(zoom * std.math.pow(f32, 1.14, steps), 0.1, 2.0);
     offset = point(pivot.x - view.x - anchor.x * zoom, pivot.y - view.y - anchor.y * zoom);
 }
 fn applyWheelNav(view: Rect, mouse: V, wheel: V, zoom_mod: bool, shift: bool, mac_trackpad: bool) void {
@@ -172,7 +175,7 @@ fn fit(view: Rect) void {
     }
     const avail_w = @max(40, view.width - 44);
     const avail_h = @max(40, view.height - toolbar_h - 48);
-    zoom = std.math.clamp(@min(avail_w / @max(1, hi.x - lo.x), avail_h / @max(1, hi.y - lo.y)), 0.18, 1.35);
+    zoom = std.math.clamp(@min(avail_w / @max(1, hi.x - lo.x), avail_h / @max(1, hi.y - lo.y)), 0.1, 1.35);
     offset = point(
         (view.width - (hi.x - lo.x) * zoom) / 2 - lo.x * zoom,
         toolbar_h + (view.height - toolbar_h - (hi.y - lo.y) * zoom) / 2 - lo.y * zoom,
@@ -188,6 +191,13 @@ fn wire(a: V, b: V, color: R.Color, thickness: f32) void {
     rl.DrawSplineSegmentBezierCubic(a, c1, c2, b, thickness + 2, rl.Fade(ui.hairline, 0.7));
     rl.DrawSplineSegmentBezierCubic(a, c1, c2, b, thickness, color);
 }
+fn fitThumbnail(bounds: Rect, texture_width: f32, texture_height: f32) Rect {
+    const aspect = texture_width / texture_height;
+    const w = @min(bounds.width, bounds.height * aspect);
+    const h = @min(bounds.height, bounds.width / aspect);
+    return ui.rect(bounds.x + (bounds.width - w) / 2, bounds.y + (bounds.height - h) / 2, w, h);
+}
+
 fn tint(n: G.Node) R.Color {
     return familyColor(n.kind.family());
 }
@@ -246,6 +256,19 @@ fn matchesQuery(title: []const u8) bool {
 }
 
 fn spawnOperator(kind: G.NodeKind) void {
+    if (insert_fx) {
+        palette = false;
+        selected = G.active.insertOutputEffect(kind, card_w + 56) orelse {
+            notice = "Check Output connection and node limit";
+            return;
+        };
+        inspector = true;
+        inspector_scroll = 0;
+        mod_picker_param = null;
+        fit_next = true;
+        notice = "";
+        return;
+    }
     var x = insertion.x;
     var y = insertion.y;
     // Nudge slightly if stacking directly on an existing node.
@@ -283,9 +306,13 @@ fn spawnOperator(kind: G.NodeKind) void {
     palette = false;
 }
 
+fn firstVisible(first: usize, index: usize, rows: usize, count: usize) usize {
+    return @min(@max(first, (index + 1) -| rows), index, count -| rows);
+}
+
 fn operatorMenu(view: Rect, mouse: V) void {
-    const w = @min(252, @max(180, view.width - 16));
-    const h = @min(430, @max(160, view.height - toolbar_h - 14));
+    const w = @min(252, @max(120, view.width - 16));
+    const h = @min(if (insert_fx) @as(f32, 174) else 420, @max(100, view.height - toolbar_h - 14));
     const mx = std.math.clamp(menu_anchor.x, view.x + 8, @max(view.x + 8, view.x + view.width - w - 8));
     const my = std.math.clamp(menu_anchor.y, view.y + toolbar_h + 4, @max(view.y + toolbar_h + 4, view.y + view.height - h - 8));
     const menu = ui.rect(mx, my, w, h);
@@ -312,63 +339,69 @@ fn operatorMenu(view: Rect, mouse: V) void {
     for (families) |fam| {
         for (G.NodeKind.all) |kind| {
             if (kind.family() != fam) continue;
+            if (insert_fx and (fam != .fx or kind.inputCount() != 1)) continue;
             if (!kindAcceptsSource(kind, pending_wire_src)) continue;
             if (!matchesQuery(kind.title())) continue;
             list[count] = kind;
             count += 1;
         }
     }
+    const rows: usize = @intFromFloat(@floor((menu.height - 62) / 22));
+    const wheel = if (ui.hoveredAt(menu, mouse)) rl.GetMouseWheelMoveV().y else 0;
     if (count > 0) {
+        if (wheel != 0) {
+            const limit = count -| rows;
+            menu_first = if (wheel < 0) @min(limit, menu_first + 1) else @min(limit, menu_first -| 1);
+            menu_index = std.math.clamp(menu_index, menu_first, @min(count, menu_first + rows) - 1);
+        }
         if (rl.IsKeyPressed(rl.KEY_DOWN) or rl.IsKeyPressedRepeat(rl.KEY_DOWN)) menu_index = (menu_index + 1) % count;
         if (rl.IsKeyPressed(rl.KEY_UP) or rl.IsKeyPressedRepeat(rl.KEY_UP)) menu_index = (menu_index + count - 1) % count;
         if (menu_index >= count) menu_index = count - 1;
     } else menu_index = 0;
 
+    menu_first = firstVisible(menu_first, menu_index, rows, count);
+    if (count > 0 and rl.IsKeyPressed(rl.KEY_ENTER)) {
+        spawnOperator(list[menu_index]);
+        return;
+    }
+
     // Header / search input
     const search_box = ui.rect(menu.x + 8, menu.y + 8, menu.width - 16, 26);
     ui.framed(search_box, 4, ui.field, ui.accent);
     var prompt_buf: [64]u8 = undefined;
-    const placeholder: [:0]const u8 = if (pending_wire_src) |sid| blk: {
+    const placeholder: [:0]const u8 = if (insert_fx) "Insert FX before Output" else if (pending_wire_src) |sid| blk: {
         const title = if (G.active.nodePtr(sid)) |src| src.kind.title() else "Node";
         break :blk std.mem.printSentinel(&prompt_buf, "Connect {s} to...", .{title}, 0) catch "Connect to...";
     } else "Type to filter operators...";
     ui.label(if (query_len == 0) placeholder else query[0..query_len :0], search_box.x + 8, search_box.y + 6, 12, if (query_len == 0) ui.muted else ui.text);
 
     var y = search_box.y + 32;
-    var last_fam: ?G.Family = null;
-    for (list[0..count], 0..) |kind, idx| {
+    const end = @min(count, menu_first + rows);
+    for (list[menu_first..end], menu_first..) |kind, idx| {
         const fam = kind.family();
-        if (last_fam != fam) {
-            if (y + 18 > menu.y + menu.height - 22) break;
-            const heading: [:0]const u8 = switch (fam) {
-                .signal => "SIGNALS",
-                .visual => "VISUALS",
-                .fx => "FX & MIX",
-                .output => "OUTPUT",
-            };
-            ui.label(heading, menu.x + 10, y + 2, 10, familyColor(fam));
-            y += 16;
-            last_fam = fam;
-        }
-        if (y + 22 > menu.y + menu.height - 22) break;
         const row = ui.rect(menu.x + 6, y, menu.width - 12, 21);
         const over = ui.hoveredAt(row, mouse);
-        if (over) menu_index = idx;
+        // A stationary pointer must not steal keyboard selection while filtering.
+        if (over and distSq(mouse, previous) > 0) menu_index = idx;
         const highlighted = menu_index == idx;
         ui.rowFill(row, highlighted, over);
-        ui.fill(ui.rect(row.x + 2, row.y + 4, 3, row.height - 8), familyColor(fam));
-        ui.label(kind.title(), row.x + 11, row.y + 4, 12, if (highlighted) ui.text else ui.secondary);
+        ui.label(familyTag(fam), row.x + 5, row.y + 5, 10, familyColor(fam));
+        ui.label(kind.title(), row.x + 34, row.y + 4, 12, if (highlighted) ui.text else ui.secondary);
         if (over) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
-        if ((over and ui.primaryPressed()) or (highlighted and rl.IsKeyPressed(rl.KEY_ENTER))) {
+        if (over and ui.primaryPressed()) {
             spawnOperator(kind);
             return;
         }
         y += 22;
     }
+    if (count > rows) {
+        const unit = 22 * @as(f32, @floatFromInt(rows)) / @as(f32, @floatFromInt(count));
+        ui.fill(ui.rect(menu.x + w - 5, search_box.y + 32 + unit * @as(f32, @floatFromInt(menu_first)), 2, unit * @as(f32, @floatFromInt(rows))), ui.accent);
+    }
     if (count == 0) {
         ui.label("No matching operators", menu.x + 12, y + 6, 12, ui.muted);
     }
-    ui.label("Up/Down · Enter add · Esc close", menu.x + 10, menu.y + menu.height - 18, 10, ui.muted);
+    ui.label(if (w < 206) "Enter add · Esc close" else "Up/Down · Enter add · Esc close", menu.x + 10, menu.y + menu.height - 18, 10, ui.muted);
     if (rl.IsKeyPressed(rl.KEY_ESCAPE) or (ui.primaryPressed() and !ui.hoveredAt(menu, mouse))) {
         palette = false;
         pending_wire_src = null;
@@ -378,6 +411,10 @@ fn operatorMenu(view: Rect, mouse: V) void {
 fn showMenu(view: Rect, anchor_screen: V, spawn_at_anchor: bool, src_wire: ?u16) void {
     ui.clearFocus();
     palette = true;
+    cable = null;
+    cable_sticky = false;
+    menu_first = 0;
+    insert_fx = false;
     patch_menu = false;
     query_len = 0;
     menu_index = 0;
@@ -394,6 +431,16 @@ fn showMenu(view: Rect, anchor_screen: V, spawn_at_anchor: bool, src_wire: ?u16)
     } else {
         insertion = world(view, point(view.x + view.width * 0.5 - card_w * zoom * 0.5, view.y + toolbar_h + (view.height - toolbar_h) * 0.5 - card_h * zoom * 0.5));
     }
+}
+
+fn showEffects(view: Rect, anchor: V) void {
+    const out = G.active.outputNodeIndex() orelse return;
+    if (G.active.inputSource(G.active.nodes[out].id, 0) == null) {
+        notice = "Connect Output first";
+        return;
+    }
+    showMenu(view, anchor, false, null);
+    insert_fx = true;
 }
 
 fn drawPatchMenu(view: Rect, anchor: Rect, mouse: V) void {
@@ -600,7 +647,13 @@ fn drawInspector(dock: Rect, eval: *const Eval, mouse: V, enabled: bool, primary
     ui.framed(tag_rect, 3, ui.background, fam_color);
     ui.centered(familyTag(n.kind.family()), tag_rect, 9, fam_color);
     var title_buf: [256]u8 = undefined;
-    ui.label(ui.fitted(n.kind.title(), 13, dock.width - 50, &title_buf), dock.x + 44, dock.y + 10, 13, ui.text);
+    ui.label(ui.fitted(n.kind.title(), 13, dock.width - 78, &title_buf), dock.x + 44, dock.y + 10, 13, ui.text);
+
+    if (ui.iconButton(ui.rect(dock.x + dock.width - 29, dock.y + 5, 24, 24), .close, "Hide inspector (I)", false, controls_enabled)) {
+        inspector = false;
+        fit_next = true;
+        return null;
+    }
 
     // Quick node actions (all left-clickable on laptop)
     var y = dock.y + toolbar_h + 8;
@@ -962,7 +1015,14 @@ pub fn draw(bounds: Rect, eval: *const Eval, enabled: bool) ?Action {
     const over_net = ui.hoveredAt(net_area, mouse);
     const menu_was_open = palette;
     const patch_was_open = patch_menu;
-    if (fit_next) {
+    // Track the workspace, not the inspector dock: selecting a node must
+    // never move its drag target out from under the pointer.
+    const size = point(net_area.width, net_area.height);
+    if (distSq(size, last_network_size) > 0) {
+        fit_next = true;
+        last_network_size = size;
+    }
+    if (fit_next and dragging == null) {
         fit(view);
         fit_next = false;
     }
@@ -974,7 +1034,9 @@ pub fn draw(bounds: Rect, eval: *const Eval, enabled: bool) ?Action {
         applyWheelNav(view, mouse, wheel, ui.commandDown() or ui.optionDown(), ui.shiftDown(), builtin.os.tag == .macos);
     }
     if (graph_active and over_net) {
-        if (rl.IsKeyPressed(rl.KEY_TAB) or rl.IsKeyPressed(rl.KEY_SLASH) or (ui.commandDown() and rl.IsKeyPressed(rl.KEY_K))) {
+        if (rl.IsKeyPressed(rl.KEY_E) and !ui.commandDown()) {
+            showEffects(view, point(view.x + 8, view.y + toolbar_h + 4));
+        } else if (rl.IsKeyPressed(rl.KEY_TAB) or rl.IsKeyPressed(rl.KEY_SLASH) or (ui.commandDown() and rl.IsKeyPressed(rl.KEY_K))) {
             showMenu(view, if (over_canvas) mouse else point(view.x + 8, view.y + toolbar_h + 4), over_canvas, null);
         }
         if (rl.IsKeyPressed(rl.KEY_F) or (ui.commandDown() and rl.IsKeyPressed(rl.KEY_ZERO))) fit(view);
@@ -1096,20 +1158,25 @@ pub fn draw(bounds: Rect, eval: *const Eval, enabled: bool) ?Action {
 
         const preview = ui.rect(p.x + 10 * zoom, p.y + 26 * zoom, (card_w - 20) * zoom, (card_h - 34) * zoom);
         if (eval.nodeTexture(n.id)) |tex| {
+            const tw: f32 = @floatFromInt(tex.width);
+            const th: f32 = @floatFromInt(tex.height);
+            ui.fill(preview, ui.background);
             rl.BeginBlendMode(rl.BLEND_ALPHA_PREMULTIPLY);
             defer rl.EndBlendMode();
-            rl.DrawTexturePro(tex, ui.rect(0, 0, @floatFromInt(tex.width), -@as(f32, @floatFromInt(tex.height))), preview, .{}, 0, R.WHITE);
+            rl.DrawTexturePro(tex, ui.rect(0, 0, tw, -th), fitThumbnail(preview, tw, th), .{}, 0, R.WHITE);
         } else if (n.kind.family() == .signal) {
             ui.fill(preview, ui.background);
-            var last = point(preview.x, preview.y + preview.height);
-            for (0..64) |i| {
-                const next = point(preview.x + preview.width * @as(f32, @floatFromInt(i)) / 63, preview.y + (1 - eval.nodeHistoryAt(n.id, i)) * preview.height);
+            const state = eval.findState(n.id) orelse continue;
+            var last = point(preview.x, preview.y + (1 - state.historyAt(0)) * preview.height);
+            for (1..state.history.len) |i| {
+                const fraction = @as(f32, @floatFromInt(i)) / (state.history.len - 1);
+                const next = point(preview.x + preview.width * fraction, preview.y + (1 - state.historyAt(i)) * preview.height);
                 rl.DrawLineEx(last, next, 1.4, fam_color);
                 last = next;
             }
             if (zoom >= 0.5) {
                 var val_buf: [16]u8 = undefined;
-                const val_s = std.mem.printSentinel(&val_buf, "{d:.2}", .{eval.nodeSignal(n.id)}, 0) catch "";
+                const val_s = std.mem.printSentinel(&val_buf, "{d:.2}", .{state.signal_value}, 0) catch "";
                 ui.label(val_s, preview.x + 4, preview.y + 3, 10, ui.accent);
             }
         } else {
@@ -1235,8 +1302,9 @@ pub fn draw(bounds: Rect, eval: *const Eval, enabled: bool) ?Action {
     var tx = view.x + 6;
     const ty = view.y + 4;
     const th: f32 = 26;
-    const add_btn = ui.rect(tx, ty, 58, th);
-    if (ui.button(add_btn, "+ Add", palette, enabled and !patch_menu)) {
+    const compact = view.width < 380;
+    const add_btn = ui.rect(tx, ty, if (compact) 46 else 58, th);
+    if (ui.button(add_btn, if (compact) "Add" else "+ Add", palette and !insert_fx, enabled and !patch_menu)) {
         if (palette) {
             palette = false;
             pending_wire_src = null;
@@ -1245,7 +1313,16 @@ pub fn draw(bounds: Rect, eval: *const Eval, enabled: bool) ?Action {
         }
     }
     ui.tooltip(add_btn, "Add operator (Tab or double-click canvas)");
-    tx += 62;
+    tx += add_btn.width + 4;
+    const fx_btn = ui.rect(tx, ty, if (compact) 38 else 52, th);
+    if (ui.button(fx_btn, if (compact) "FX" else "+ FX", palette and insert_fx, enabled and !patch_menu)) {
+        if (palette) {
+            palette = false;
+            pending_wire_src = null;
+        } else showEffects(view, point(fx_btn.x, fx_btn.y + th + 4));
+    }
+    if (!palette) ui.tooltip(fx_btn, "Insert an effect before Output (E)");
+    tx += fx_btn.width + 4;
 
     const patch_btn = ui.rect(tx, ty, 70, th);
     if (ui.button(patch_btn, "Patches", patch_menu, enabled and !palette)) {
@@ -1254,31 +1331,37 @@ pub fn draw(bounds: Rect, eval: *const Eval, enabled: bool) ?Action {
     ui.tooltip(patch_btn, "Load a musical starter patch");
     tx += 74;
 
-    const fit_btn = ui.rect(tx, ty, 40, th);
-    if (ui.button(fit_btn, "Fit", false, graph_active)) fit(view);
-    ui.tooltip(fit_btn, "Fit graph to view (F)");
-    tx += 44;
+    if (view.width >= 318) {
+        const fit_btn = ui.rect(tx, ty, 40, th);
+        if (ui.button(fit_btn, "Fit", false, graph_active)) fit(view);
+        ui.tooltip(fit_btn, "Fit graph to view (F)");
+        tx += 44;
+    }
 
     // Right-side toolbar controls
     var rx = view.x + view.width - 6;
     const insp_w: f32 = if (view.width >= 430) 74 else 52;
-    rx -= insp_w;
-    const insp_btn = ui.rect(rx, ty, insp_w, th);
-    if (ui.button(insp_btn, if (view.width >= 430) "Inspector" else "Props", inspector and selected != null, graph_active)) {
-        inspector = !inspector;
+    if (rx - tx >= insp_w) {
+        rx -= insp_w;
+        const insp_btn = ui.rect(rx, ty, insp_w, th);
+        if (ui.button(insp_btn, if (view.width >= 430) "Inspector" else "Props", inspector and selected != null, graph_active)) {
+            inspector = !inspector;
+        }
+        ui.tooltip(insp_btn, "Toggle node parameter inspector (I)");
+        rx -= 6;
     }
-    ui.tooltip(insp_btn, "Toggle node parameter inspector (I)");
-    rx -= 6;
 
     const mode_w: f32 = if (view.width >= 380) 64 else 50;
-    rx -= mode_w;
-    const mode_btn = ui.rect(rx, ty, mode_w, th);
-    if (ui.button(mode_btn, if (split) "Split" else "Overlay", split, graph_active)) {
-        split = !split;
-        fit_next = true;
+    if (rx - tx >= mode_w) {
+        rx -= mode_w;
+        const mode_btn = ui.rect(rx, ty, mode_w, th);
+        if (ui.button(mode_btn, if (split) "Split" else "Overlay", split, graph_active)) {
+            split = !split;
+            fit_next = true;
+        }
+        ui.tooltip(mode_btn, "Switch between Split preview and translucent Overlay");
+        rx -= 8;
     }
-    ui.tooltip(mode_btn, "Switch between Split preview and translucent Overlay");
-    rx -= 8;
 
     // Compact laptop zoom controls (- 72% +) whenever there's horizontal space
     if (rx - tx >= 104) {
@@ -1464,4 +1547,21 @@ test "detaching a synced node copies live host parameters and clears sync_host" 
     try std.testing.expect(!node.sync_host);
     try std.testing.expectApproxEqAbs(@as(f32, 0.0042), node.params[0], 1e-5);
     try std.testing.expectApproxEqAbs(@as(f32, 0.18), node.params[1], 1e-5);
+}
+
+test "palette keeps every keyboard result visible even on short canvases" {
+    var first: usize = 0;
+    for (0..16) |i| {
+        first = firstVisible(first, i, 4, 16);
+        try std.testing.expect(first <= i and first + 4 > i);
+    }
+    try std.testing.expectEqual(@as(usize, 12), first);
+    try std.testing.expectEqual(@as(usize, 0), firstVisible(first, 0, 4, 16));
+    try std.testing.expectEqual(@as(usize, 0), firstVisible(first, 0, 4, 0));
+}
+
+test "node thumbnails preserve the live output aspect and center" {
+    const bounds = ui.rect(10, 20, 120, 60);
+    try std.testing.expectEqual(ui.rect(55, 20, 30, 60), fitThumbnail(bounds, 300, 600));
+    try std.testing.expectEqual(ui.rect(10, 35, 120, 30), fitThumbnail(bounds, 800, 200));
 }

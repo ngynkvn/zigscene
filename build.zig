@@ -38,6 +38,7 @@ pub fn build(b: *std.Build) !void {
     const raylib_optimize = b.option(std.lang.Optimize, "raylib-optimize", "Optimization mode for the graphics backend") orelse
         (if (optimize == .debug) .safe else optimize);
     const raylib = b.dependency("raylib", .{
+        .@"sample-rate" = @import("src/core/config.zig").Audio.sample_rate,
         .target = target,
         .optimize = raylib_optimize,
         .@"emscripten-include" = emscripten_include,
@@ -137,6 +138,7 @@ fn addReleaseStep(b: *std.Build, opts: *std.Build.Step.Options) !void {
         const tracy_mod = tracy.module("tracy-stub");
 
         const raylib = b.dependency("raylib", .{
+            .@"sample-rate" = @import("src/core/config.zig").Audio.sample_rate,
             .target = target,
             .optimize = optimize,
         });

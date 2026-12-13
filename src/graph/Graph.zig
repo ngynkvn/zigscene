@@ -396,6 +396,22 @@ pub const Graph = struct {
         return id;
     }
 
+    /// Splice a single-input effect into the final wire as one undoable edit.
+    /// Stage the change so capacity or validation failures leave the patch intact.
+    pub fn insertOutputEffect(self: *Graph, kind: NodeKind, spacing: f32) ?u16 {
+        if (kind.family() != .fx or kind.inputCount() != 1) return null;
+        const index = self.outputNodeIndex() orelse return null;
+        const output = self.nodes[index];
+        const source = self.inputSource(output.id, 0) orelse return null;
+        var next = self.*;
+        const effect = next.addNode(kind, output.x, output.y) orelse return null;
+        if (!next.connect(source, effect, 0) or !next.connect(effect, output.id, 0)) return null;
+        next.nodes[index].x += spacing;
+        next.display_node = null;
+        self.* = next;
+        return effect;
+    }
+
     pub fn duplicateNode(self: *Graph, id: u16) ?u16 {
         const idx = self.findById(id) orelse return null;
         const src = self.nodes[idx];
@@ -828,4 +844,30 @@ test "all starter patches are acyclic, have one Output sink, and round-trip Node
             }
         }
     }
+}
+
+test "insert FX preserves upstream connections and switches View back to Output" {
+    var graph = Graph.defaultGraph();
+    const output = graph.nodes[graph.outputNodeIndex().?];
+    const source = graph.inputSource(output.id, 0).?;
+    graph.display_node = source;
+    const original = graph;
+    const effect = graph.insertOutputEffect(.fx_glow, 224).?;
+    try std.testing.expectEqual(effect, graph.inputSource(output.id, 0).?);
+    try std.testing.expectEqual(source, graph.inputSource(effect, 0).?);
+    try std.testing.expectEqual(output.x, graph.nodePtr(effect).?.x);
+    try std.testing.expectEqual(output.x + 224, graph.nodePtr(output.id).?.x);
+    try std.testing.expect(graph.display_node == null);
+    try std.testing.expectEqual(original.wire_count + 1, graph.wire_count);
+    try std.testing.expectEqual(original.inputSource(source, 0), graph.inputSource(source, 0));
+    try std.testing.expect(graph.insertOutputEffect(.fx_composite, 224) == null);
+    while (graph.node_count < max_nodes) _ = graph.addNode(.sig_audio, 0, 0);
+    const full = graph;
+    try std.testing.expect(graph.insertOutputEffect(.fx_glow, 224) == null);
+    try std.testing.expect(graph.eql(&full));
+    graph = .{};
+    _ = graph.addNode(.output, 0, 0);
+    const empty = graph;
+    try std.testing.expect(graph.insertOutputEffect(.fx_glow, 224) == null);
+    try std.testing.expect(graph.eql(&empty));
 }

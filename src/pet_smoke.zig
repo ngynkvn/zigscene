@@ -48,7 +48,7 @@ pub fn main() !void {
     try std.Io.Dir.cwd().createDirPath(io, ".tmp/pet-check");
     for (0..4) |_| app.frame();
     try expect(pet.compact(), "start compact");
-    try expect(app.renderer.scene_texture.texture.width == 400, "match initial render texture to pet");
+    try expect(app.tex_pool.width == 400, "match initial render texture to pet");
     try expect(app.applied_fps_limit == 60 and config.Window.fps_limit == 0, "cap the pet without changing preferences");
     try expect(rl.IsWindowState(rl.FLAG_WINDOW_TOPMOST), "keep compact pet on top");
     try expect(app.applied_window_opacity == 1 and config.Window.opacity == 0.55, "preserve window opacity preference");
@@ -63,7 +63,7 @@ pub fn main() !void {
     click(&app, 100, 264, rl.MOUSE_BUTTON_RIGHT);
     try expect(!pet.compact(), "open controls with right-click");
     try expect(config.Visualizer.Halo.radius == 200, "opening must not reset an exposed control");
-    try expect(app.renderer.scene_texture.texture.width == rl.GetScreenWidth(), "resize render texture with controls");
+    try expect(app.tex_pool.width == @as(i32, @intFromFloat(@round(gui.sceneBounds().width * @import("gui/theme.zig").scale_factor))), "resize render texture with controls");
     try expect(!rl.IsWindowState(rl.FLAG_WINDOW_TOPMOST), "restore topmost preference in controls");
     try expect(app.applied_fps_limit == 0 and app.applied_window_opacity == 0.55, "restore presentation preferences");
 

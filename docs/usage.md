@@ -245,6 +245,7 @@ for what those timings measure.
 | **N** | Toggle the Network workspace between Split/Overlay and full-canvas Scene view |
 | **I** | Toggle the Network node inspector |
 | **Tab**, **/**, or **Cmd/Ctrl+K** over Network | Open the searchable operator palette (or double-click empty canvas) |
+| **E** over Network | Insert an effect before Output |
 | **Cmd/Ctrl+D** over Network | Duplicate the selected operator |
 | **+** / **-** / **F** / **Cmd/Ctrl+0** over Network | Zoom in, zoom out, or fit the graph |
 | **Ctrl/Cmd+Z** | Undo a visual or graph edit |
@@ -356,7 +357,9 @@ apply its own overrides when loaded.
 
 zigscene opens directly into the **Network** workspace in **Split** mode (live output on the left, interactive operator graph on the right, with a draggable divider between them). Press **N** to toggle full-canvas Scene view, or switch between **Split** and translucent **Overlay** in the Network toolbar.
 
+To try an effect on the whole patch, click **+ FX** (or press **E** over the network). Type part of its name or use **↑** and **↓**, then press **Enter**. Zigscene inserts the effect just before **Output**, returns the preview to Output and selects the new effect. Use **Bypass** to compare, or **Cmd/Ctrl+Z** to undo the insertion. If Output is empty, connect a visual to it first. Use **+ Add** for separate branches or a two-input **Composite**.
+
 - **Navigate on a laptop trackpad**: Left-click and drag empty canvas (or two-finger swipe on macOS, or Option+drag / middle-drag anywhere) to pan. Hold **Cmd/Ctrl** or **Option** while scrolling, press **+** / **-**, or use the toolbar zoom controls to zoom. Press **F** (or **Cmd/Ctrl+0**) to fit the graph. Arrow keys nudge the selected node (or pan when nothing is selected).
-- **Add and switch patches**: Click **+ Add**, double-click empty canvas, or press **Tab** / **/** / **Cmd+K** to open the categorized operator palette. Use **Patches** in the toolbar to load a starter patch.
+- **Add and switch patches**: Click **+ Add**, double-click empty canvas, or press **Tab** / **/** / **Cmd+K** to open the categorized operator palette. Scroll or use the arrow keys to reach operators below the visible list. Use **Patches** in the toolbar to load a starter patch.
 - **Wire by drag or click**: Drag an output socket onto an input socket (or onto a card body to auto-pick a compatible input), or click-and-release an output socket to enter click-to-connect mode without holding the trackpad down. Dragging an output onto empty canvas opens the operator palette and wires the newly added operator automatically. Click a wired input socket to unplug and re-route it, or use the **×** disconnect buttons in the inspector.
 - **Inspect and modulate**: Select any node to open its right-hand inspector (**I** toggles it). Use **Bypass**, **View** (preview a node's texture directly), **Dup** (**Cmd/Ctrl+D**), and **Del** (**Backspace**). For linked default nodes (**Marbling**, **Chromatic**), click **Edit in node (Detach)** to unlock independent per-node sliders and signal modulation; **Scene Layers** exposes direct layer toggles right in the inspector. Modulate any parameter by dragging/clicking a Signal output onto it or clicking its **~** badge to pick a Signal node; adjust depth, invert, or remove routes directly with left-clicks. Saved looks and **Cmd/Ctrl+Z** undo include all graph edits.

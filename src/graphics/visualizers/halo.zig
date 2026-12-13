@@ -82,7 +82,7 @@ pub const Halo = struct {
     };
 
     const bands = 96;
-    const first_fft_bin = 2;
+    const first_fft_bin = 1; // Skip DC.
     const fft_bins_per_band = 3;
     const level_attack_seconds: f32 = 0.012;
     const level_release_seconds: f32 = 0.09;
@@ -102,7 +102,10 @@ pub const Halo = struct {
         const release = 1 - @exp(-dt / level_release_seconds);
         for (&self.levels, 0..) |*level, i| {
             const bin = first_fft_bin + i * fft_bins_per_band;
-            const magnitude = if (bin < spectrum.len) @max(0, spectrum[bin]) else 0;
+            var magnitude: f32 = 0;
+            for (spectrum[@min(bin, spectrum.len)..@min(bin + fft_bins_per_band, spectrum.len)]) |value| {
+                magnitude = @max(magnitude, value);
+            }
             const root = @sqrt(magnitude);
             const target = std.math.clamp(root / (1 + root), 0, 1);
             level.* += (target - level.*) * (if (target > level.*) attack else release);
@@ -215,4 +218,20 @@ test "halo decays trailing bands when given a short or empty spectrum" {
     var halo: Halo = .{ .levels = @splat(0.5) };
     halo.update(0.05, &.{});
     for (halo.levels) |level| try std.testing.expect(level < 0.5 and level > 0);
+}
+
+test "halo responds equally to every bin in a spoke and ignores DC" {
+    var spectrum: [289]f32 = @splat(0);
+    spectrum[0] = 1;
+    for (1..spectrum.len) |bin| {
+        var halo: Halo = .{};
+        spectrum[bin] = 1;
+        halo.update(0.016, &spectrum);
+        spectrum[bin] = 0;
+        for (halo.levels, 0..) |level, i| {
+            if (i == (bin - 1) / 3) {
+                try std.testing.expect(level > 0.35);
+            } else try std.testing.expectEqual(@as(f32, 0), level);
+        }
+    }
 }

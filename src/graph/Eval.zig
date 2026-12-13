@@ -27,8 +27,6 @@ const Vector3 = @import("../ext/vector.zig").Vector3;
 
 const Eval = @This();
 
-const sample_interval_seconds: f32 = 1.0 / 30.0;
-
 pub const NodeRuntime = struct {
     node_id: u16 = 0,
     kind: NodeKind = .output,
@@ -40,10 +38,13 @@ pub const NodeRuntime = struct {
     halo: Halo = .{},
     wave_bars: WaveFormBar = .{},
     texture: ?rl.Texture2D = null,
+
+    pub fn historyAt(self: *const NodeRuntime, i: usize) f32 {
+        return self.history[(self.history_cursor + i) % self.history.len];
+    }
 };
 
 states: [GraphMod.max_nodes]NodeRuntime = @splat(.{}),
-sample_accum: f32 = 0,
 
 fn getOrInitState(self: *Eval, node: *const Node) *NodeRuntime {
     for (&self.states) |*s| {
@@ -77,12 +78,6 @@ pub fn nodeSignal(self: *const Eval, node_id: u16) f32 {
     return s.signal_value;
 }
 
-pub fn nodeHistoryAt(self: *const Eval, node_id: u16, index: usize) f32 {
-    const s = self.findState(node_id) orelse return 0;
-    const slot = (s.history_cursor + (index % Signals.history_len)) % Signals.history_len;
-    return s.history[slot];
-}
-
 fn pruneStates(self: *Eval, graph: *const Graph) void {
     for (&self.states) |*s| {
         if (s.node_id == 0) continue;
@@ -110,18 +105,23 @@ pub fn effectiveParam(self: *const Eval, graph: *const Graph, node: *const Node,
     return std.math.clamp(base + total_delta, def.min, def.max);
 }
 
+pub const Order = struct {
+    indices: [GraphMod.max_nodes]usize = undefined,
+    count: usize = 0,
+
+    pub fn slice(self: *const Order) []const usize {
+        return self.indices[0..self.count];
+    }
+};
+
 /// Steps all Signal (CHOP) nodes in topological order and records 30 Hz sparklines.
-pub fn stepSignals(self: *Eval, graph: *const Graph, bus: *const Signals.Bus, dt_seconds: f32) void {
+pub fn stepSignals(self: *Eval, graph: *const Graph, bus: *const Signals.Bus, dt_seconds: f32) Order {
     self.pruneStates(graph);
     const dt = if (std.math.isFinite(dt_seconds)) std.math.clamp(dt_seconds, 0, 0.1) else 0;
-    var order: [GraphMod.max_nodes]usize = undefined;
-    const count = graph.topologicalOrder(&order);
+    var order: Order = .{};
+    order.count = graph.topologicalOrder(&order.indices);
 
-    self.sample_accum += dt;
-    const samples: usize = @intFromFloat(self.sample_accum / sample_interval_seconds);
-    if (samples > 0) self.sample_accum = @mod(self.sample_accum, sample_interval_seconds);
-
-    for (order[0..count]) |idx| {
+    for (order.slice()) |idx| {
         const node = &graph.nodes[idx];
         if (node.kind.family() != .signal) continue;
         const st = self.getOrInitState(node);
@@ -167,14 +167,52 @@ pub fn stepSignals(self: *Eval, graph: *const Graph, bus: *const Signals.Bus, dt
             },
             else => {},
         }
-        for (0..samples) |_| {
+        for (0..bus.history_steps) |_| {
             st.history[st.history_cursor] = st.signal_value;
             st.history_cursor = (st.history_cursor + 1) % Signals.history_len;
         }
     }
+    return order;
+}
+
+// Walk backwards from both sinks. Output is the fallback if View has no texture.
+// Bypassed nodes pass through only their first input, including Composite.
+fn renderMask(graph: *const Graph, order: []const usize) [GraphMod.max_nodes]bool {
+    var needed: [GraphMod.max_nodes]bool = @splat(false);
+    if (graph.outputNodeIndex()) |idx| needed[idx] = true;
+    if (graph.display_node) |id| {
+        if (graph.findById(id)) |idx| needed[idx] = true;
+    }
+    var i = order.len;
+    while (i > 0) {
+        i -= 1;
+        const idx = order[i];
+        if (!needed[idx]) continue;
+        const node = &graph.nodes[idx];
+        for (0..node.kind.inputCount()) |slot| {
+            if (node.bypass and slot != 0) break;
+            const source = graph.inputSource(node.id, @intCast(slot)) orelse continue;
+            if (graph.findById(source)) |src| needed[src] = true;
+        }
+    }
+    return needed;
+}
+
+// Patch controls specify one step at 60 Hz. Scale both the transform and
+// persistence (decay * mix on a fading pixel) by elapsed time.
+fn feedbackStep(params: [4]f32, dt: f32) [4]f32 {
+    const steps = std.math.clamp(dt, 0, 0.1) * 60;
+    if (steps == 1) return params;
+    return .{
+        std.math.pow(f32, params[0], steps),
+        std.math.pow(f32, params[1], steps),
+        params[2] * steps,
+        std.math.pow(f32, params[3], steps),
+    };
 }
 
 pub const RenderInput = struct {
+    previews: bool,
     dt: f32,
     time: f32,
     frame: graphics.Frame,
@@ -198,8 +236,8 @@ fn drawFullQuad(tex: rl.Texture2D, w: f32, h: f32, tint: rl.Color) void {
     );
 }
 
-/// Evaluates all Visual and FX TOP nodes into pooled FBOs and returns the final texture to present.
-pub fn render(self: *Eval, graph: *const Graph, input: RenderInput) ?rl.Texture2D {
+/// Reuse the signal pass order for the same graph snapshot. Only the editor needs every preview.
+pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: RenderInput) ?rl.Texture2D {
     const w: i32 = @max(1, @as(i32, @intFromFloat(@round(input.frame.viewport.target_width))));
     const h: i32 = @max(1, @as(i32, @intFromFloat(@round(input.frame.viewport.target_height))));
     input.pool.ensureSize(w, h);
@@ -212,15 +250,14 @@ pub fn render(self: *Eval, graph: *const Graph, input: RenderInput) ?rl.Texture2
     local_frame.viewport = local_viewport;
     local_frame.center = local_viewport.center();
 
-    var order: [GraphMod.max_nodes]usize = undefined;
-    const count = graph.topologicalOrder(&order);
-
-    for (order[0..count]) |idx| {
+    const needed = if (input.previews) @as([GraphMod.max_nodes]bool, @splat(true)) else renderMask(graph, order);
+    for (order) |idx| {
         const node = &graph.nodes[idx];
         const fam = node.kind.family();
         if (fam == .signal) continue;
         const st = self.getOrInitState(node);
         st.texture = null;
+        if (!needed[idx]) continue;
 
         if (node.kind == .output) {
             if (graph.inputSource(node.id, 0)) |src_id| st.texture = self.nodeTexture(src_id);
@@ -358,12 +395,12 @@ pub fn render(self: *Eval, graph: *const Graph, input: RenderInput) ?rl.Texture2
                 const src = in_tex orelse continue;
                 const dest = input.pool.acquireOutput(node.id) orelse continue;
                 const prev = input.pool.acquireFeedback(node.id) orelse continue;
-                const params = [4]f32{
+                const params = feedbackStep(.{
                     self.effectiveParam(graph, node, 0),
                     self.effectiveParam(graph, node, 1),
                     self.effectiveParam(graph, node, 2),
                     self.effectiveParam(graph, node, 3),
-                };
+                }, input.dt);
                 const fx = &input.renderer.fx;
                 const aspect: f32 = fw / @max(fh, 1);
                 rl.BeginTextureMode(dest);
@@ -468,15 +505,19 @@ pub fn render(self: *Eval, graph: *const Graph, input: RenderInput) ?rl.Texture2
             .fx_composite => {
                 const tex_a = if (graph.inputSource(node.id, 0)) |sid| self.nodeTexture(sid) else null;
                 const tex_b = if (graph.inputSource(node.id, 1)) |sid| self.nodeTexture(sid) else null;
-                if (tex_a == null and tex_b == null) continue;
-                if (tex_b == null) {
+                const opacity = self.effectiveParam(graph, node, 1);
+                if (tex_b == null or opacity == 0) {
                     st.texture = tex_a;
+                    continue;
+                }
+                if (tex_a == null and opacity == 1) {
+                    st.texture = tex_b;
                     continue;
                 }
                 const dest = input.pool.acquireOutput(node.id) orelse continue;
                 const params = [4]f32{
                     self.effectiveParam(graph, node, 0),
-                    self.effectiveParam(graph, node, 1),
+                    opacity,
                     if (tex_a == null) 1 else 0,
                     0,
                 };
@@ -527,7 +568,7 @@ test "signal nodes evaluate audio, LFO, math chains, and modulate downstream nod
     var bus: Signals.Bus = .{};
     bus.update(0.05, .{ .bands = .{ 0.8, 0, 0 } });
     var eval: Eval = .{};
-    eval.stepSignals(&g, &bus, 0.05);
+    _ = eval.stepSignals(&g, &bus, 0.05);
 
     const bass_val = eval.nodeSignal(bass);
     const lfo_val = eval.nodeSignal(lfo);
@@ -538,4 +579,39 @@ test "signal nodes evaluate audio, LFO, math chains, and modulate downstream nod
 
     const eff = eval.effectiveParam(&g, g.nodePtr(glow).?, 1);
     try std.testing.expect(eff > 1.5 and eff <= 2.5);
+}
+
+test "hidden network renders output, display and only their live inputs" {
+    var g: Graph = .{};
+    const out = g.addNode(.output, 0, 0).?;
+    const a = g.addNode(.vis_halo, 0, 0).?;
+    const b = g.addNode(.vis_scene, 0, 0).?;
+    const mix = g.addNode(.fx_composite, 0, 0).?;
+    const preview = g.addNode(.fx_glow, 0, 0).?;
+    _ = g.addNode(.vis_bubble, 0, 0).?;
+    try std.testing.expect(g.connect(a, mix, 0));
+    try std.testing.expect(g.connect(b, mix, 1));
+    try std.testing.expect(g.connect(mix, out, 0));
+    try std.testing.expect(g.connect(b, preview, 0));
+    var order: Order = .{};
+    order.count = g.topologicalOrder(&order.indices);
+    var mask = renderMask(&g, order.slice());
+    try std.testing.expectEqualSlices(bool, &.{ true, true, true, true, false, false }, mask[0..6]);
+    g.nodePtr(mix).?.bypass = true;
+    mask = renderMask(&g, order.slice());
+    try std.testing.expect(!mask[2]);
+    g.display_node = preview;
+    mask = renderMask(&g, order.slice());
+    try std.testing.expectEqualSlices(bool, &.{ true, true, true, true, true, false }, mask[0..6]);
+}
+
+test "feedback transform and fading pixel agree at 30, 60 and 144 Hz" {
+    const params = [4]f32{ 0.89, 1.012, -0.03, 0.85 };
+    for ([_]f32{ 30, 60, 144 }) |fps| {
+        const step = feedbackStep(params, 1 / fps);
+        const frames = fps / 6;
+        try std.testing.expectApproxEqAbs(std.math.pow(f32, params[0] * params[3], 10), std.math.pow(f32, step[0] * step[3], frames), 0.00001);
+        try std.testing.expectApproxEqAbs(std.math.pow(f32, params[1], 10), std.math.pow(f32, step[1], frames), 0.00001);
+        try std.testing.expectApproxEqAbs(params[2] * 10, step[2] * frames, 0.00001);
+    }
 }

@@ -95,10 +95,11 @@ pub fn update(dt: f32) bool {
     clip_seconds_remaining = @max(0, clip_seconds_remaining - elapsed);
     input_peak *= @exp(-4 * elapsed);
     if (count == 0) {
+        const held = seconds_since_audio < audio_hold_seconds;
         seconds_since_audio += elapsed;
         // Capture can stop delivering callbacks altogether. Expire waveform,
         // spectrum and Lua RMS together instead of freezing their last values.
-        if (seconds_since_audio >= audio_hold_seconds) clearAnalysis();
+        if (held and seconds_since_audio >= audio_hold_seconds) clearAnalysis();
         return false;
     }
     seconds_since_audio = 0;

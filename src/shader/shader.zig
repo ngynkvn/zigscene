@@ -129,7 +129,6 @@ pub const FxShaders = struct {
 };
 
 pub const Renderer = struct {
-    scene_texture: rl.RenderTexture2D,
     program: rl.Shader,
     marbling: Marbling,
     fx: FxShaders,
@@ -141,7 +140,6 @@ pub const Renderer = struct {
     pub fn init() Renderer {
         const program = rl.LoadShaderFromMemory(vertex_source, fragment_source);
         const renderer: Renderer = .{
-            .scene_texture = rl.LoadRenderTexture(rl.GetScreenWidth(), rl.GetScreenHeight()),
             .program = program,
             .marbling = .init(),
             .fx = .init(),
@@ -160,24 +158,18 @@ pub const Renderer = struct {
     }
 
     pub fn deinit(self: *Renderer) void {
-        rl.UnloadRenderTexture(self.scene_texture);
         rl.UnloadShader(self.program);
         rl.UnloadShader(self.marbling.program);
         self.fx.deinit();
         self.* = undefined;
     }
 
-    pub fn resize(self: *Renderer, width: i32, height: i32) void {
-        rl.UnloadRenderTexture(self.scene_texture);
-        self.scene_texture = rl.LoadRenderTexture(width, height);
-    }
-
     pub fn drawMarbling(self: *Renderer, dt: f32, viewport: Viewport, motion: Motion, tint: rl.Color) void {
-        self.marbling.drawWith(dt, self.scene_texture.texture, viewport, motion, MarblingParams.fromConfig(), &self.marbling.phase, tint);
+        self.marbling.drawWith(dt, viewport, motion, MarblingParams.fromConfig(), &self.marbling.phase, tint);
     }
 
     pub fn drawMarblingWith(self: *Renderer, dt: f32, viewport: Viewport, motion: Motion, params: MarblingParams, phase: *f32, tint: rl.Color) void {
-        self.marbling.drawWith(dt, self.scene_texture.texture, viewport, motion, params, phase, tint);
+        self.marbling.drawWith(dt, viewport, motion, params, phase, tint);
     }
 
     /// Per-frame post-effect uniforms. Call inside `BeginShaderMode(program)`.
@@ -213,7 +205,7 @@ const Marbling = struct {
         return marbling;
     }
 
-    fn drawWith(self: *const Marbling, dt_seconds: f32, texture: rl.rl.Texture2D, viewport: Viewport, motion: Motion, params: MarblingParams, phase: *f32, tint: rl.Color) void {
+    fn drawWith(self: *const Marbling, dt_seconds: f32, viewport: Viewport, motion: Motion, params: MarblingParams, phase: *f32, tint: rl.Color) void {
         const width = viewport.width();
         const height = viewport.height();
         if (self.flow_location < 0 or self.finish_location < 0 or tint.a == 0) return;
@@ -231,8 +223,9 @@ const Marbling = struct {
         // This pass replaces the viewport's clear color, including its alpha.
         // Begin/EndShaderMode flush the batch before each blend state change.
         rl.rl.rlDisableColorBlend();
-        // Use the full source texture bounds for normalized [0,1] UVs; the shader is procedural.
-        rl.rl.DrawTexturePro(texture, .{ .width = @floatFromInt(texture.width), .height = @floatFromInt(texture.height) }, .{
+        // Procedural shader only needs normalized UVs. Borrow rlgl's white pixel.
+        const texture: rl.Texture2D = .{ .id = rl.rl.rlGetTextureIdDefault(), .width = 1, .height = 1 };
+        rl.rl.DrawTexturePro(texture, .{ .width = 1, .height = 1 }, .{
             .x = viewport.left,
             .y = viewport.top,
             .width = width,

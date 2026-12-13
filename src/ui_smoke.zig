@@ -113,6 +113,47 @@ fn checkPerformance(app: *App) !void {
         config.Shader.alpha_factor != orbit_alpha) return error.PresentationChangedPreferences;
 }
 
+// Exercise the real capture queue, FFT, operator graph and GPU. A full-scale
+// tone should put the tallest column near its logarithmic bin coordinate.
+fn checkSpectrum(app: *App) !void {
+    const graph = &@import("graph/Graph.zig").active;
+    const saved = graph.*;
+    defer graph.* = saved;
+    graph.* = .{};
+    const spectrum = graph.addNode(.vis_spectrum, 0, 0).?;
+    const output = graph.addNode(.output, 250, 0).?;
+    if (!graph.connect(spectrum, output, 0)) return error.SpectrumConnectionFailed;
+    const n = config.Audio.buffer_size;
+    var pcm: [n * 2]f32 = undefined;
+    for ([_]usize{ 4, 32, 200, 0 }) |bin| {
+        for (0..n) |i| {
+            pcm[2 * i] = @sin(std.math.tau * @as(f32, @floatFromInt(bin * i)) / n);
+            pcm[2 * i + 1] = pcm[2 * i];
+        }
+        @import("audio/processor.zig").submitCapture(&pcm);
+        app.frame();
+        const tex = app.graph_eval.nodeTexture(output) orelse return error.MissingSpectrum;
+        const image = rl.LoadImageFromTexture(tex);
+        defer rl.UnloadImage(image);
+        const pixels = rl.LoadImageColors(image);
+        defer rl.UnloadImageColors(pixels);
+        const width: usize = @intCast(image.width);
+        // RenderTexture rows read back bottom first. Silence leaves only
+        // the tip baseline within the lowest eleven rows.
+        var peak: usize = 0;
+        for (pixels[0..@intCast(image.width * image.height)], 0..) |pixel, index| {
+            if (pixel.a > 0) peak = index;
+        }
+        if (bin == 0) {
+            if (peak / width > 12) return error.StaleSpectrum;
+            continue;
+        }
+        const expected = @log(@as(f32, @floatFromInt(bin))) / @log(@as(f32, n / 2 - 1));
+        const actual = @as(f32, @floatFromInt(peak % width)) / @as(f32, @floatFromInt(width));
+        if (peak / width < 70 or @abs(expected - actual) > 0.03) return error.IncorrectSpectrumPeak;
+    }
+}
+
 fn reviewCaptureMeter(app: *App) !void {
     // Feed the capture queue directly so QA never opens the microphone.
     const capture = @import("audio/capture.zig");
@@ -122,6 +163,7 @@ fn reviewCaptureMeter(app: *App) !void {
     defer capture.active = false;
     processor.selectSource(.capture);
     defer processor.selectSource(.none);
+    try checkSpectrum(app);
     const sample_count = config.Audio.buffer_size * config.Audio.channels;
     const signal: [sample_count]f32 = @splat(0.25);
     for (0..4) |_| {
@@ -255,6 +297,17 @@ pub fn main() !void {
     for (0..8) |_| app.frame();
     try screenshot(".tmp/ui-review/network.png");
     const net_left = @round(gui.sceneBounds().width * 0.36);
+    const before_fx = graph.*;
+    click(&app, net_left + 88, 57);
+    if (!gui.Network.palette) return error.EffectMenuDidNotOpen;
+    key(&app, rl.KEY_DOWN);
+    key(&app, rl.KEY_ENTER);
+    const output = graph.nodes[graph.outputNodeIndex().?].id;
+    const glow = graph.inputSource(output, 0) orelse return error.EffectNotConnected;
+    if (graph.nodePtr(glow).?.kind != .fx_glow or graph.inputSource(glow, 0) != before_fx.inputSource(output, 0)) return error.EffectNotInserted;
+    State.history.undo(&app.script);
+    if (!graph.eql(&before_fx)) return error.EffectUndoFailed;
+    app.frame();
     click(&app, net_left + 30, 57); // + Add in Split Network toolbar.
     if (!gui.Network.palette) return error.OperatorPaletteDidNotOpen;
     const before = graph.node_count;

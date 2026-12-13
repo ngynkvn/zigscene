@@ -31,6 +31,11 @@ pub fn build(b: *std.Build) !void {
     // upload buffers avoids rewriting a VBO that the GPU is still consuming.
     if (!web) libraylib.root_module.addCMacro("RL_DEFAULT_BATCH_BUFFERS", "12");
 
+    // Mixed processors receive device-rate PCM. Keep FFT bin frequencies and
+    // beat history identical for playback and capture on 48 kHz devices too.
+    if (b.option(u32, "sample-rate", "Mixer sample rate in Hz")) |rate| {
+        libraylib.root_module.addCMacro("AUDIO_DEVICE_SAMPLE_RATE", b.fmt("{d}", .{rate}));
+    }
     b.installArtifact(libraylib);
     libraylib.root_module.addCMacro("SUPPORT_FILEFORMAT_FLAC", "1");
     // SOURCE: https://github.com/Not-Nik/raylib-zig/blob/c191e12e7c50e5dc2b1addd1e5dbd16bd405d2b5/build.zig#L119

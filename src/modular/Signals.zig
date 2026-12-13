@@ -4,7 +4,7 @@ const std = @import("std");
 
 pub const history_len: usize = 64;
 const max_dt_seconds: f32 = 0.1;
-const sample_interval_seconds: f32 = 1.0 / 30.0;
+const history_hz = 30;
 
 pub const Channel = enum(u8) {
     rms,
@@ -221,7 +221,9 @@ pub const Bus = struct {
     values: [Channel.count]f32 = @splat(0),
     history: [Channel.count][history_len]f32 = @splat(@splat(0)),
     cursor: usize = 0,
-    sample_accum: f32 = 0,
+    sample_phase: f64 = 0,
+    /// Shared clock for bus and operator histories, including slow frames.
+    history_steps: usize = 0,
     lfos: [2]Lfo = .{
         .{ .config = (ConfigSnapshot{}).lfos[0] },
         .{ .config = (ConfigSnapshot{}).lfos[1] },
@@ -276,11 +278,10 @@ pub const Bus = struct {
         self.set(.env1, self.envelopes[0].step(safe_dt, env_inputs[@backingInt(self.envelopes[0].config.source)]));
         self.set(.env2, self.envelopes[1].step(safe_dt, env_inputs[@backingInt(self.envelopes[1].config.source)]));
 
-        self.sample_accum += safe_dt;
-        if (self.sample_accum >= sample_interval_seconds) {
-            self.sample_accum = @mod(self.sample_accum, sample_interval_seconds);
-            self.recordHistory();
-        }
+        self.sample_phase += @as(f64, safe_dt) * history_hz;
+        self.history_steps = @intFromFloat(self.sample_phase);
+        self.sample_phase -= @floatFromInt(self.history_steps);
+        for (0..self.history_steps) |_| self.recordHistory();
     }
 
     fn recordHistory(self: *Bus) void {
@@ -353,4 +354,14 @@ test "signal bus normalizes audio, updates envelopes and LFOs, and records chron
     try std.testing.expect(b.value(.env1) > 0);
     // Latest recorded history entry reflects the recorded bass value.
     try std.testing.expectApproxEqAbs(b.value(.bass), b.historyAt(.bass, history_len - 1), 0.001);
+}
+
+test "signal history covers the same time span across rendering rates" {
+    for ([_]usize{ 10, 30, 60, 144 }) |fps| {
+        var b: Bus = .{};
+        for (0..fps) |_| b.update(1 / @as(f32, @floatFromInt(fps)), .{ .peak = 1 });
+        try std.testing.expectEqual(@as(usize, history_hz), b.cursor);
+        try std.testing.expectEqual(@as(f32, 1), b.historyAt(.peak, history_len - history_hz));
+        try std.testing.expectEqual(@as(f32, 0), b.historyAt(.peak, history_len - history_hz - 1));
+    }
 }
