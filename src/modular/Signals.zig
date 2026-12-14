@@ -1,5 +1,5 @@
 //! Live audio, motion, LFO, and custom band-envelope signal bus (CHOP-lite).
-//! Pure Zig with no raylib dependency so both test roots can exercise it headlessly.
+const rust = @import("../rust.zig");
 const std = @import("std");
 
 pub const history_len: usize = 64;
@@ -256,6 +256,31 @@ pub const Bus = struct {
 
     pub fn update(self: *Bus, dt: f32, input: AudioInput) void {
         const safe_dt = if (std.math.isFinite(dt)) std.math.clamp(dt, 0, max_dt_seconds) else 0;
+        if (rust.enabled) self.updateRust(safe_dt, input) else self.updateReference(safe_dt, input);
+        self.advanceHistory(safe_dt);
+    }
+
+    fn updateRust(self: *Bus, dt: f32, input: AudioInput) void {
+        var lfos: [2]rust.Lfo = undefined;
+        var envs: [2]rust.Envelope = undefined;
+        for (&self.lfos, &lfos) |*lfo, *state| {
+            lfo.config = lfo.config.clamped();
+            state.* = .{ .shape = @backingInt(lfo.config.shape), .rate = lfo.config.rate_hz, .phase = lfo.phase };
+        }
+        for (&self.envelopes, &envs) |*env, *state| {
+            env.config = env.config.clamped();
+            const c = env.config;
+            state.* = .{ .source = @backingInt(c.source), .gain = c.gain, .attack = c.attack, .release = c.release, .value = env.value };
+        }
+        rust.zs_signals(dt, &.{ input.rms, input.bands[0], input.bands[1], input.bands[2], input.peak, input.energy, input.pulse }, &lfos, &envs, &self.values);
+        for (&self.lfos, lfos, 0..) |*lfo, state, i| {
+            lfo.phase = state.phase;
+            lfo.output = self.values[@backingInt(Channel.lfo1) + i];
+        }
+        for (&self.envelopes, envs) |*env, state| env.value = state.value;
+    }
+
+    fn updateReference(self: *Bus, safe_dt: f32, input: AudioInput) void {
         const rms_norm = normalize(input.rms, 6.0);
         const bass_norm = normalize(input.bands[0], 5.0);
         const mid_norm = normalize(input.bands[1], 6.0);
@@ -277,7 +302,9 @@ pub const Bus = struct {
         const env_inputs = [_]f32{ rms_norm, bass_norm, mid_norm, high_norm, peak_norm };
         self.set(.env1, self.envelopes[0].step(safe_dt, env_inputs[@backingInt(self.envelopes[0].config.source)]));
         self.set(.env2, self.envelopes[1].step(safe_dt, env_inputs[@backingInt(self.envelopes[1].config.source)]));
+    }
 
+    fn advanceHistory(self: *Bus, safe_dt: f32) void {
         self.sample_phase += @as(f64, safe_dt) * history_hz;
         self.history_steps = @intFromFloat(self.sample_phase);
         self.sample_phase -= @floatFromInt(self.history_steps);
@@ -364,4 +391,23 @@ test "signal history covers the same time span across rendering rates" {
         try std.testing.expectEqual(@as(f32, 1), b.historyAt(.peak, history_len - history_hz));
         try std.testing.expectEqual(@as(f32, 0), b.historyAt(.peak, history_len - history_hz - 1));
     }
+}
+
+test "Rust channels, envelopes, phases and signal history match Zig" {
+    if (!rust.enabled) return error.SkipZigTest;
+    var a: Bus = .{};
+    var b = a;
+    for (0..480) |i| {
+        const t: f32 = @floatFromInt(i);
+        const dt: f32 = if (i % 7 == 0) 0.1 else 1.0 / 60.0;
+        const audio: AudioInput = .{ .rms = @sin(t), .bands = .{ @cos(t), 0.4, @sin(t / 5) }, .energy = t / 100, .pulse = @sin(t), .peak = if (i % 3 == 0) std.math.inf(f32) else 0.75 };
+        a.lfos[0].config.shape = @fromBackingInt(@intCast(i % 4));
+        a.envelopes[0].config.source = @fromBackingInt(@intCast(i % 5));
+        b.applyConfig(a.snapshotConfig());
+        a.update(dt, audio);
+        b.updateReference(dt, audio);
+        b.advanceHistory(dt);
+        try std.testing.expectEqualSlices(f32, &b.values, &a.values);
+    }
+    try std.testing.expectEqualDeep(b, a);
 }

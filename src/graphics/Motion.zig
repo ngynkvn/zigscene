@@ -11,6 +11,23 @@ pulse: f32 = 0,
 previous_rms: f32 = 0,
 
 pub fn update(self: *Motion, dt_seconds: f32, rms: f32, beat: bool) void {
+    const rust = @import("../rust.zig");
+    if (rust.enabled) {
+        var motion: rust.Motion = .{ .energy = self.energy, .pulse = self.pulse, .previous = self.previous_rms };
+        rust.zs_motion(&motion, &.{
+            .gain = Config.energy_gain,
+            .compression = Config.compression,
+            .attack = Config.attack_seconds,
+            .release = Config.release_seconds,
+            .decay = Config.beat_decay_seconds,
+        }, dt_seconds, rms, beat);
+        self.* = .{ .energy = motion.energy, .pulse = motion.pulse, .previous_rms = motion.previous };
+        return;
+    }
+    self.referenceUpdate(dt_seconds, rms, beat);
+}
+
+fn referenceUpdate(self: *Motion, dt_seconds: f32, rms: f32, beat: bool) void {
     const dt = std.math.clamp(dt_seconds, 0, max_frame_dt_seconds);
     const level = @max(0, rms) * Config.energy_gain;
     const target = std.math.clamp(level / (1 + Config.compression * level), 0, max_energy);

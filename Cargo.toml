@@ -1,0 +1,26 @@
+[package]
+name = "zigscene"
+version = "0.2.1"
+edition = "2024"
+publish = false
+build = "rust/build.rs"
+
+[lib]
+path = "rust/lib.rs"
+crate-type = ["rlib", "staticlib"]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+
+[features]
+default = ["desktop"]
+desktop = []
+
+[[bin]]
+name = "zigscene"
+path = "rust/main.rs"
+required-features = ["desktop"]

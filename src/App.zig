@@ -1,4 +1,5 @@
 const App = @This();
+const rust = @import("rust.zig");
 const std = @import("std");
 const tracy = @import("tracy");
 
@@ -35,6 +36,8 @@ audio: AudioSession = .{},
 script: ScriptScene = .{},
 renderer: Renderer,
 elapsed: f32 = 0,
+frame_start: f64 = 0,
+order: GraphEval.Order = .{},
 /// Animated left inset of the scene viewport, in window pixels.
 scene_left: f32 = 0,
 motion: Motion = .{},
@@ -82,7 +85,8 @@ pub fn destroy(self: *App) void {
 }
 
 pub fn run(self: *App) void {
-    while (!self.quit_requested and !rl.WindowShouldClose()) self.frame();
+    if (rust.enabled) return rust.zs_run(self, &host);
+    while (!closing(self)) self.frame();
 }
 
 fn applyOptions(self: *App, options: cli.Options) void {
@@ -97,13 +101,50 @@ fn applyOptions(self: *App, options: cli.Options) void {
     }
 }
 
+pub const host: rust.Host = .{
+    .closing = closing,
+    .begin = begin,
+    .inputs = inputs,
+    .analyze = analyze,
+    .window = window,
+    .draw = draw,
+    .finish = finish,
+};
+
+fn closing(self: *App) callconv(.c) bool {
+    return self.quit_requested or rl.WindowShouldClose();
+}
+
 pub fn frame(self: *App) void {
-    defer tracy.frameMarkNamed("zigscene");
+    if (rust.enabled) return rust.zs_frame(self, &host);
+    const dt = self.begin();
+    self.inputs();
+    self.analyze(dt);
+    const viewport = self.updateViewport(dt);
+    const scene_only = pet.compact() or self.performance.active;
+    self.draw(dt, &.{
+        .width = viewport.target_width,
+        .height = viewport.target_height,
+        .left = viewport.left,
+        .top = viewport.top,
+        .right = viewport.right,
+        .bottom = viewport.bottom,
+        .canvas_width = if (scene_only) viewport.target_width else @max(1, @round(gui.Network.previewBounds(gui.sceneBounds()).width * ui.scale_factor)),
+        .canvas_height = if (scene_only) viewport.target_height else @max(1, @round(gui.sceneBounds().height * ui.scale_factor)),
+    });
+    self.finish(dt);
+}
+
+fn begin(self: *App) callconv(.c) f32 {
     if (gui.takeSettingsReset()) self.resetSettings();
     if (gui.takeFitRequest()) self.input = .{};
-    const frame_start = rl.rl.GetTime();
-    const dt = rl.GetFrameTime();
+    self.frame_start = rl.rl.GetTime();
+    const dt = if (@hasDecl(@import("root"), "fixed_dt")) @import("root").fixed_dt else rl.GetFrameTime();
     self.audio.update();
+    return dt;
+}
+
+fn inputs(self: *App) callconv(.c) void {
     ui.updateScale();
     if (pet.process(!pet.compact() and gui.pointerOverUi())) {
         gui.cancelInteraction(&self.audio, &self.script);
@@ -114,8 +155,9 @@ pub fn frame(self: *App) void {
     const performance_changed = self.processPerformance();
     input_mod.processDrops(&self.audio, &self.script, !self.performance.active and !performance_changed);
     if (!self.performance.active and !performance_changed) input_mod.process(&self.input, &self.audio, &self.script);
-    const width = rl.GetScreenWidth();
-    const height = rl.GetScreenHeight();
+}
+
+fn analyze(self: *App, dt: f32) callconv(.c) void {
     _ = processor.update(dt);
     self.motion.update(dt, processor.rms_energy, processor.on_beat);
     Signals.bus.update(dt, .{
@@ -125,19 +167,39 @@ pub fn frame(self: *App) void {
         .energy = self.motion.energy,
         .pulse = self.motion.pulse,
     });
-    const order = self.graph_eval.stepSignals(&GraphMod.active, &Signals.bus, dt);
-    const viewport = self.updateViewport(dt);
+    self.order = self.graph_eval.stepSignals(&GraphMod.active, &Signals.bus, dt);
+}
+
+fn window(self: *App, out: *rust.Window) callconv(.c) void {
+    const bounds = gui.Network.previewBounds(gui.sceneBounds());
+    out.* = .{
+        .width = @floatFromInt(rl.GetScreenWidth()),
+        .height = @floatFromInt(rl.GetScreenHeight()),
+        .x = bounds.x,
+        .y = bounds.y,
+        .w = bounds.width,
+        .h = bounds.height,
+        .scale = ui.scale_factor,
+        .previous_left = self.scene_left,
+        .scene_only = pet.compact() or self.performance.active,
+    };
+}
+
+fn draw(self: *App, dt: f32, view: *const rust.View) callconv(.c) void {
+    const viewport: Viewport = .{
+        .target_width = view.width,
+        .target_height = view.height,
+        .left = view.left,
+        .top = view.top,
+        .right = view.right,
+        .bottom = view.bottom,
+    };
+    self.scene_left = view.left;
     const mouse = rl.GetMousePosition();
     const scene_only = pet.compact() or self.performance.active;
     const accepts_pointer = !scene_only and !gui.pointerOverUi();
-    const canvas_w: f32 = if (scene_only)
-        @floatFromInt(@max(1, width))
-    else
-        @max(1, @round(gui.Network.previewBounds(gui.sceneBounds()).width * ui.scale_factor));
-    const canvas_h: f32 = if (scene_only)
-        @floatFromInt(@max(1, height))
-    else
-        @max(1, @round(gui.sceneBounds().height * ui.scale_factor));
+    const canvas_w = view.canvas_width;
+    const canvas_h = view.canvas_height;
     self.script.update(.{
         .width = canvas_w,
         .height = canvas_h,
@@ -190,7 +252,7 @@ pub fn frame(self: *App) void {
     var graph_scene = scene;
     graph_scene.viewport = .{ .target_width = canvas_w, .target_height = canvas_h };
     graph_scene.center = graph_scene.viewport.center();
-    const output_tex = self.graph_eval.render(&GraphMod.active, order.slice(), .{
+    const output_tex = self.graph_eval.render(&GraphMod.active, self.order.slice(), .{
         .previews = !scene_only and gui.Network.open,
         .dt = dt,
         .time = self.elapsed,
@@ -205,7 +267,11 @@ pub fn frame(self: *App) void {
     });
     const scene_end = rl.rl.GetTime();
     const ui_end = self.renderWindow(viewport, output_tex, bg_alpha, &mod_guard);
-    debug.record(.{ .audio = audio_end - frame_start, .scene = scene_end - audio_end, .ui = ui_end - scene_end, .present = rl.rl.GetTime() - ui_end });
+    debug.record(.{ .audio = audio_end - self.frame_start, .scene = scene_end - audio_end, .ui = ui_end - scene_end, .present = rl.rl.GetTime() - ui_end });
+}
+
+fn finish(self: *App, dt: f32) callconv(.c) void {
+    defer tracy.frameMarkNamed("zigscene");
     self.applyWindowOpacity();
     self.applyFpsLimit();
     self.applyAlwaysOnTop();

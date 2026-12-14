@@ -96,6 +96,8 @@ pub const Halo = struct {
     }
 
     pub fn updateWith(self: *Halo, dt_seconds: f32, spectrum: []const f32, spin: f32) void {
+        const rust = @import("../../rust.zig");
+        if (rust.enabled) return rust.zs_halo(&self.levels, &self.phase, dt_seconds, spectrum.ptr, spectrum.len, spin);
         const dt = std.math.clamp(dt_seconds, 0, max_frame_dt_seconds);
         self.phase = @mod(self.phase + dt * spin, std.math.tau);
         const attack = 1 - @exp(-dt / level_attack_seconds);

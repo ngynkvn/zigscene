@@ -1,7 +1,8 @@
-//! Pure-Zig music-focused operator graph (Signals / Visuals / FX & Mix / Output).
+//! Music-focused operator graph (Signals / Visuals / FX & Mix / Output).
 //! Zero raylib dependency so DAG invariants, topological sort, cycle rejection,
 //! signal patching, and starter patches run headlessly in both test roots.
 const std = @import("std");
+const rust = @import("../rust.zig");
 const Signals = @import("../modular/Signals.zig");
 
 pub const max_nodes: usize = 32;
@@ -593,6 +594,20 @@ pub const Graph = struct {
 
     /// Computes topological node indices (Kahn's algorithm) across wires and param_mods.
     pub fn topologicalOrder(self: *const Graph, out: *[max_nodes]usize) usize {
+        if (!rust.enabled) return self.referenceOrder(out);
+        var edges: [max_nodes]u32 = @splat(0);
+        inline for (.{ self.wires[0..self.wire_count], self.param_mods[0..self.param_mod_count] }) |links| {
+            for (links) |link| {
+                const src = self.findById(link.src_node) orelse continue;
+                const dst = self.findById(link.dst_node) orelse continue;
+                edges[src] |= @as(u32, 1) << @intCast(dst);
+            }
+        }
+        out.* = @splat(0);
+        return rust.zs_order(&edges, self.node_count, out);
+    }
+
+    fn referenceOrder(self: *const Graph, out: *[max_nodes]usize) usize {
         const n = self.node_count;
         var indegree: [max_nodes]u16 = @splat(0);
         var adj: [max_nodes][max_nodes]bool = @splat(@splat(false));
@@ -870,4 +885,25 @@ test "insert FX preserves upstream connections and switches View back to Output"
     const empty = graph;
     try std.testing.expect(graph.insertOutputEffect(.fx_glow, 224) == null);
     try std.testing.expect(graph.eql(&empty));
+}
+
+test "Rust preserves Zig evaluation order with duplicate links, cycles and sparse ids" {
+    if (!rust.enabled) return error.SkipZigTest;
+    var g: Graph = .{ .node_count = max_nodes };
+    for (&g.nodes, 0..) |*node, i| node.id = @intCast(3 * i + 1);
+    var seed: u32 = 1;
+    for (0..256) |i| {
+        seed = seed *% 1664525 +% 1013904223;
+        const src = g.nodes[(seed >> 8) % max_nodes].id;
+        const dst = g.nodes[(seed >> 16) % max_nodes].id;
+        g.wires[i % max_wires] = .{ .src_node = src, .dst_node = dst };
+        g.wire_count = @min(i + 1, max_wires);
+        g.param_mods[i % max_param_mods] = .{ .src_node = src, .dst_node = dst };
+        g.param_mod_count = @min(i + 1, max_param_mods);
+        var a: [max_nodes]usize = undefined;
+        var b: [max_nodes]usize = undefined;
+        const n = g.topologicalOrder(&a);
+        const expected = g.referenceOrder(&b);
+        try std.testing.expectEqualSlices(usize, b[0..expected], a[0..n]);
+    }
 }

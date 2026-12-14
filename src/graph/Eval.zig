@@ -140,13 +140,21 @@ pub fn stepSignals(self: *Eval, graph: *const Graph, bus: *const Signals.Bus, dt
                 const rate = self.effectiveParam(graph, node, 1);
                 const amp = self.effectiveParam(graph, node, 2);
                 const phase_off = self.effectiveParam(graph, node, 3);
-                st.lfo_phase = @mod(st.lfo_phase + dt * rate, 1.0);
-                const p = @mod(st.lfo_phase + phase_off, 1.0);
-                const wave: f32 = switch (shape_idx) {
-                    0 => 0.5 + 0.5 * @sin(p * std.math.tau),
-                    1 => 1.0 - @abs(p * 2.0 - 1.0),
-                    2 => p,
-                    else => if (p < 0.5) @as(f32, 1.0) else 0.0,
+                const rust = @import("../rust.zig");
+                const wave: f32 = if (rust.enabled) blk: {
+                    var lfo: rust.Lfo = .{ .shape = @intCast(shape_idx), .rate = rate, .phase = st.lfo_phase };
+                    const result = rust.zs_lfo(&lfo, dt, phase_off);
+                    st.lfo_phase = lfo.phase;
+                    break :blk result;
+                } else blk: {
+                    st.lfo_phase = @mod(st.lfo_phase + dt * rate, 1.0);
+                    const p = @mod(st.lfo_phase + phase_off, 1.0);
+                    break :blk switch (shape_idx) {
+                        0 => 0.5 + 0.5 * @sin(p * std.math.tau),
+                        1 => 1.0 - @abs(p * 2.0 - 1.0),
+                        2 => p,
+                        else => if (p < 0.5) @as(f32, 1.0) else 0.0,
+                    };
                 };
                 st.signal_value = std.math.clamp(wave * amp, 0, 1);
             },

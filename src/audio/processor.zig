@@ -1,4 +1,6 @@
 const std = @import("std");
+const rust = @import("../rust.zig");
+var analysis: rust.Analysis = .{};
 
 const Config = @import("../core/config.zig");
 const N = Config.Audio.buffer_size;
@@ -67,6 +69,7 @@ pub fn submitCapture(buffer: []const f32) void {
 
 pub fn selectSource(source: SampleQueue.Source) void {
     samples.selectSource(source);
+    if (rust.enabled) analysis = .{};
     seconds_since_audio = 0;
     clip_seconds_remaining = 0;
     clearAnalysis();
@@ -90,6 +93,25 @@ fn clearAnalysis() void {
 pub fn update(dt: f32) bool {
     var blocks: [max_blocks_per_frame][N * channels]f32 = undefined;
     const count = samples.popLatestBlocks(&blocks);
+    if (rust.enabled) {
+        rust.zs_analyze(&analysis, &blocks, count, &audio_buffer, &magnitudes, &.{
+            .dt = dt,
+            .gain = Config.Audio.wave_gain,
+            .blend = Config.Audio.wave_blend,
+            .held = smoothing_held,
+        });
+        on_beat = analysis.beat;
+        input_peak = analysis.peak;
+        clip_seconds_remaining = analysis.clip;
+        rms_energy = analysis.rms;
+        bands = analysis.bands;
+        return count > 0;
+    }
+    return referenceUpdate(dt, blocks[0..count]);
+}
+
+fn referenceUpdate(dt: f32, blocks: []const [N * channels]f32) bool {
+    const count = blocks.len;
     on_beat = false;
     const elapsed = @max(0, dt);
     clip_seconds_remaining = @max(0, clip_seconds_remaining - elapsed);
@@ -307,4 +329,51 @@ test "a fresh hit reaches waveform and motion on its first analyzed frame" {
     submitCapture(&hit);
     _ = update(1.0 / 144.0);
     try std.testing.expect(curr_buffer[0] < 0.02);
+}
+
+test "Rust and reference agree on successive PCM batches, spikes, gaps and resets" {
+    if (!rust.enabled) return;
+    defer selectSource(.none);
+    const held_before = smoothing_held;
+    defer smoothing_held = held_before;
+    var prng = std.Random.DefaultPrng.init(0x5ce1e);
+    var blocks: [4][N * channels]f32 = undefined;
+    var wave: [N]f32 = @splat(0);
+    var bins: [N / 2]f32 = @splat(0);
+    var state: rust.Analysis = .{};
+    selectSource(.capture);
+    var beats: usize = 0;
+    for (0..160) |frame| {
+        if (frame == 98) {
+            selectSource(.file);
+            state = .{};
+            @memset(&wave, 0);
+            @memset(&bins, 0);
+        }
+        const dt: f32 = if (frame % 40 == 39) 0.15 else 1.0 / 60.0;
+        const count = if (frame % 40 == 39) 0 else frame % 5;
+        smoothing_held = frame % 11 == 0;
+        for (blocks[0..count], 0..) |*block, i| {
+            const gain: f32 = if (i == 0 and frame % 9 == 0) 1.2 else 0.15;
+            for (block) |*value| value.* = (prng.random().float(f32) * 2 - 1) * gain;
+            block[24] = std.math.nan(f32);
+            block[67] = std.math.inf(f32);
+        }
+        _ = referenceUpdate(dt, blocks[0..count]);
+        rust.zs_analyze(&state, &blocks, count, &wave, &bins, &.{
+            .dt = dt,
+            .gain = Config.Audio.wave_gain,
+            .blend = Config.Audio.wave_blend,
+            .held = smoothing_held,
+        });
+        if (on_beat) beats += 1;
+        try std.testing.expectEqual(on_beat, state.beat);
+        try std.testing.expectEqual(clip_seconds_remaining, state.clip);
+        try std.testing.expectEqual(input_peak, state.peak);
+        try std.testing.expectEqual(rms_energy, state.rms);
+        try std.testing.expectEqualSlices(f32, &audio_buffer, &wave);
+        try std.testing.expectEqualSlices(f32, &magnitudes, &bins);
+        try std.testing.expectEqual(bands, state.bands);
+    }
+    try std.testing.expect(beats > 0);
 }

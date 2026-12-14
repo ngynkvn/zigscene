@@ -1,10 +1,28 @@
 # zigscene
 
-An audio visualizer built with Zig and raylib. Play an audio file or capture live
+An audio visualizer built with Rust, Zig and raylib. Play an audio file or capture live
 audio, patch the music into visual effects, or write a Lua scene.
 
 **Zig 0.17.1** · [Releases](https://github.com/ngynkvn/zigscene/releases) ·
 [Documentation](docs/README.md)
+
+## Experimental Rust branch
+
+Build with stable Rust, Zig 0.17.1 and the [native dependencies](docs/development.md#linux-dependencies).
+
+```sh
+cargo run --release -- --scene=src/scripting/examples/orbit.lua song.wav
+```
+
+Omit everything after `--release` to open the editor without a track. Cargo builds
+the Zig host and links it into the Rust executable. Rust runs the frame loop,
+audio analysis, motion, halo, modulation signals and graph ordering. The editor,
+audio devices, player, presets, Lua and renderer share the existing implementation.
+The browser build uses the same Rust engine. Published releases and the live site
+track the stable branch.
+
+See [engine comparison](docs/development.md#engine-comparison) to run the Zig
+reference or compare rendered frames.
 
 ![Neon Club Stack playing a track, with a green halo around a blue wireframe sphere](docs/assets/neon-club.jpg)
 
@@ -54,7 +72,7 @@ If macOS blocks a trusted download, see
 
 ### Build from source
 
-With Zig `0.17.1` on your `PATH`, run these commands from the repository root:
+With stable Rust and Zig `0.17.1` on your `PATH`, run these commands from the repository root:
 
 ```sh
 zig build run

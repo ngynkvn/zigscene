@@ -3,7 +3,7 @@
 [Project home](../README.md) · [All docs](README.md) ·
 [Architecture](../ARCHITECTURE.md) · [Lua scenes](scripting.md)
 
-Use **Zig 0.17.1**. Run the commands below from the repository root.
+Use **Zig 0.17.1** and **stable Rust** with Cargo. Run the commands below from the repository root.
 
 **On this page:** [Setup](#setup) · [Native builds](#native-builds) ·
 [Tests](#tests) · [Web build](#web-build) · [Release builds](#release-builds) ·
@@ -14,9 +14,10 @@ Use **Zig 0.17.1**. Run the commands below from the repository root.
 Clone the repository and check your Zig version:
 
 ```sh
-git clone https://github.com/ngynkvn/zigscene
+git clone -b experimental/rust https://github.com/ngynkvn/zigscene
 cd zigscene
 zig version # should print 0.17.1
+rustup default stable
 ```
 
 The build fetches its pinned dependencies; no separate Lua interpreter is needed.
@@ -37,6 +38,42 @@ sudo apt install -y \
 The native development build selects X11. The release build step uses raylib's
 default backend configuration, which also needs Wayland development tools.
 See [CI](../.github/workflows/test.yml) for the current build environment.
+
+## Engine comparison
+
+Use `cargo run --release` for the Rust desktop entry point on Linux. It calls
+`zig build rust-host` at build time. The executable uses the same settings and
+presets as the stable app. For an isolated run set `XDG_CONFIG_HOME` to an
+absolute temporary directory on Linux.
+
+Use `zig build run` for the cross-platform launcher. It compiles the engine
+as an allocation-free Rust static library and links it with the Zig application.
+Add `-Drust=false` to run the Zig reference without Cargo. The Rust port is
+incremental. Both launchers share the UI, audio I/O, playback, Lua, settings,
+preset storage and raylib rendering, including the same shaders.
+
+```sh
+cargo test --locked
+zig build check
+dev/parity.sh                   # or xvfb-run -a dev/parity.sh on Linux
+zig build run -Dui-smoke=true
+zig build run -Dpet-smoke=true
+```
+
+The test suite compares raw analyzer outputs, signal histories and evaluation
+order. The parity script renders fixed audio and time steps in every starter
+patch, visual generator and bundled Lua example. It compares dimensions and
+RGBA hashes from the final scene textures on the same GPU. Logs are under
+`.tmp/parity/`. Cursor, editor chrome and wall-clock diagnostics are outside
+that comparison. The UI checks cover interaction and playback separately.
+
+Install the extra Rust targets for the builds you use.
+
+```sh
+rustup target add x86_64-pc-windows-gnu  # Windows or zig build release-build
+rustup target add aarch64-apple-darwin   # Apple silicon from an Intel Mac
+rustup target add wasm32-unknown-emscripten  # browser
+```
 
 ## Native builds
 

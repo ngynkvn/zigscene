@@ -21,6 +21,9 @@
     .paths = .{
         "build.zig",
         "build.zig.zon",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust",
         "src",
         "deps",
         "docs",
