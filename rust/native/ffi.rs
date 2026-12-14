@@ -86,6 +86,13 @@ unsafe extern "C" {
     pub fn GetScreenHeight() -> i32;
     pub fn GetMonitorWidth(monitor: i32) -> i32;
     pub fn GetMonitorHeight(monitor: i32) -> i32;
+    pub fn GetMonitorPosition(monitor: i32) -> V;
+    pub fn IsWindowState(flag: u32) -> bool;
+    pub fn IsWindowMaximized() -> bool;
+    pub fn IsWindowFocused() -> bool;
+    pub fn IsCursorOnScreen() -> bool;
+    pub fn RestoreWindow();
+    pub fn SetWindowTitle(title: *const c_char);
     pub fn GetCurrentMonitor() -> i32;
     pub fn GetWindowPosition() -> V;
     pub fn SetWindowMinSize(width: i32, height: i32);

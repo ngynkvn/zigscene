@@ -6,6 +6,7 @@ mod lua;
 mod network;
 mod panels;
 mod parity;
+mod pet;
 mod player;
 mod preview;
 mod render;
@@ -132,7 +133,7 @@ struct App {
     black: bool,
     pet: bool,
     compact: bool,
-    origin: Option<(V, V)>,
+    pet_window: pet::Pet,
     undo: Vec<Studio>,
     redo: Vec<Studio>,
     before: Option<Studio>,
@@ -234,7 +235,7 @@ impl App {
             black: false,
             pet,
             compact: pet,
-            origin: None,
+            pet_window: pet::Pet::default(),
             undo: vec![],
             redo: vec![],
             before: None,
@@ -430,21 +431,6 @@ impl App {
             }
         }
     }
-    fn pet_controls(&mut self) {
-        self.compact = !self.compact;
-        unsafe {
-            if self.compact {
-                SetWindowMinSize(400, 400);
-                SetWindowSize(400, 400)
-            } else {
-                SetWindowMinSize(640, 480);
-                SetWindowSize(1024, 768);
-                if self.tab == 0 {
-                    self.tab = 1;
-                }
-            }
-        }
-    }
     fn layout(&self) -> Layout {
         let s = self.ui.scale;
         let (w, h) = unsafe { (GetScreenWidth() as f32 / s, GetScreenHeight() as f32 / s) };
@@ -632,27 +618,8 @@ impl App {
             scale,
             self.menu.is_none() && (!self.net.open || !old.graph.has(self.ui.mouse)),
         );
-        let ui = &self.ui;
         if self.pet {
-            if ui.right && (self.compact || old.canvas.has(ui.mouse)) {
-                self.pet_controls()
-            }
-            if self.ui.click && (self.compact || old.canvas.has(self.ui.mouse)) {
-                self.origin = Some(unsafe { (GetMousePosition(), GetWindowPosition()) })
-            }
-            if !self.ui.held {
-                self.origin = None
-            }
-            if let Some((start, _)) = self.origin {
-                unsafe {
-                    let p = GetMousePosition();
-                    let win = GetWindowPosition();
-                    SetWindowPosition(
-                        (win.0 + p.0 - start.0) as i32,
-                        (win.1 + p.1 - start.1) as i32,
-                    )
-                }
-            }
+            self.pet_input(old)
         }
         if self.before.is_none()
             && (self.ui.click || self.ui.right || unsafe { GetKeyPressed() } != 0)
@@ -752,6 +719,9 @@ impl App {
                 render::quad(t, l.canvas);
                 EndBlendMode();
             }
+            if self.compact {
+                self.pet_hint()
+            }
             if !l.scene_only {
                 render::alpha();
                 self.editor(l);
@@ -809,8 +779,7 @@ pub fn run() {
         }
         SetExitKey(0);
         if pet {
-            let m = GetCurrentMonitor();
-            SetWindowPosition(GetMonitorWidth(m) - 432, GetMonitorHeight(m) - 472);
+            pet::place();
         } else {
             SetWindowMinSize(640, 480)
         }
