@@ -188,6 +188,45 @@ track duration. On Linux, `/proc/self/status` exposes peak resident memory as
 `VmHWM`; its reported file length is zero, so read its contents rather than
 allocating from the file length.
 
+### Comparing computation and editor drawing
+
+Use the same machine, Zig version, CPU target and build mode for both revisions.
+Run one process at a time, repeat in reverse order and compare medians. Keep
+the display resolution, scaling, graphics driver and swap settings fixed. Record
+the commit and compiler versions with the results.
+
+```sh
+zig build bench-compute -Doptimize=fast -Dcpu=baseline
+zig build run -Dui-bench=true -Doptimize=safe -Dcpu=baseline
+```
+
+The first command builds a headless executable. It calls the same
+`audio/analysis.zig` API as the live processor with explicit settings and a
+seeded sequence of 16 stereo blocks. No callback, capture queue, window,
+renderer, Lua script or file I/O runs in the timed section. Each case starts
+from fresh state for one warmup and nine timed trials. Compare the printed
+checksums before comparing median nanoseconds per operation. They summarize
+the last output of each trial. Use the unit tests for full correctness checks.
+
+| Case | One operation |
+| --- | --- |
+| `single` | Analyze 1,024 stereo frames including smoothing, beat detection, FFT and bands |
+| `catch_up` | Analyze four consecutive blocks with one FFT on the newest block |
+| `signals` | Advance one motion envelope and signal bus with history at a fixed 60 Hz step |
+| `order` | Compute one topological order, rotating through the starter patches |
+
+The second command opens an uncapped window with default settings. Leave
+the pointer and keyboard idle. The studio and Layers cases each prepare the
+scene for three frames, then draw the editor over a cleared background with
+cached previews. Scene rendering, playback and audio analysis stay outside
+the timing loop. After 60 warmup draws, 240 draws provide the mean submission
+time (`submit_ms`, including the batch flush), total mean and nearest-rank p95
+frame times. Total time includes swapping and event polling. Driver stalls
+can affect either measurement. These figures describe the default editor,
+including its layout and drawing work, with no active user interaction.
+
+### Full scene benchmark
+
 Use `zig build run -Dscene-bench=true -Doptimize=safe` to measure the
 built-in scene with synthetic PCM and no audible output or preference changes.
 It reports mean, p95, and p99 frame times with the panel open and hidden, comparing

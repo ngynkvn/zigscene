@@ -115,7 +115,7 @@ pub fn render() void {
     drawLine(panel, 82, "Present / wait: {d:.2} ms", .{displayed.present});
     drawLine(panel, 104, "Mouse: {d:.0}, {d:.0}  Move: {d:.0}, {d:.0}", .{ mouse.x, mouse.y, delta.x, delta.y });
     drawLine(panel, 126, "Wheel: {d:.1}, {d:.1}  Left: {}", .{ wheel.x, wheel.y, rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT) });
-    drawLine(panel, 148, "Audio RMS: {d:.3}  Beat: {}", .{ processor.rms_energy, processor.on_beat });
+    drawLine(panel, 148, "Audio RMS: {d:.3}  Beat: {}", .{ processor.current.rms_energy, processor.current.on_beat });
     ui.label(ui.fitted("CPU timings; wait includes the FPS limit", 10, text_w, &fit_buf), panel.x + 12, panel.y + 172, 10, ui.muted);
 }
 

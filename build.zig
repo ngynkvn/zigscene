@@ -12,6 +12,16 @@ pub fn build(b: *std.Build) !void {
 
     const lua_lib = lua.build(b, target, emscripten_include, macos_sdk);
     const opts = b.addOptions();
+    const bench = b.addExecutable(.{
+        .name = "bench-compute",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/engine_bench.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    b.step("bench-compute", "Measure analysis, motion, signals and graph ordering without a window").dependOn(&b.addRunArtifact(bench).step);
+
     const tracy_enable = b.option(bool, "tracy_enable", "Enable Tracy integration. Supply path to Tracy source") orelse false;
     const enable_callstack = b.option(
         bool,
@@ -67,10 +77,20 @@ pub fn build(b: *std.Build) !void {
         run_step.step.dependOn(&link_step.step);
     }
 
+    const entry = if (b.option(bool, "ui-bench", "Measure editor submission and presentation") orelse false)
+        "src/ui_bench.zig"
+    else if (b.option(bool, "scene-bench", "Measure built-in scene frame times") orelse false)
+        "src/scene_bench.zig"
+    else if (b.option(bool, "ui-smoke", "Render editor screenshots for local visual QA") orelse false)
+        "src/ui_smoke.zig"
+    else if (b.option(bool, "pet-smoke", "Check desktop pet control transitions") orelse false)
+        "src/pet_smoke.zig"
+    else
+        "src/main.zig";
     const exe = b.addExecutable(.{
         .name = "zigscene",
         .use_lld = if (target.result.os.tag == .linux) false else null,
-        .root_module = b.createModule(.{ .root_source_file = b.path(if (b.option(bool, "scene-bench", "Measure built-in scene frame times") orelse false) "src/scene_bench.zig" else if (b.option(bool, "ui-smoke", "Render editor screenshots for local visual QA") orelse false) "src/ui_smoke.zig" else if (b.option(bool, "pet-smoke", "Check desktop pet control transitions") orelse false) "src/pet_smoke.zig" else "src/main.zig"), .target = target, .optimize = optimize }),
+        .root_module = b.createModule(.{ .root_source_file = b.path(entry), .target = target, .optimize = optimize }),
     });
     exe.root_module.addImport("lua-scene", lua_lib.bindings);
     exe.root_module.addOptions("options", opts);

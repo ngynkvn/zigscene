@@ -87,7 +87,8 @@ native buffer configuration with a single buffer while preserving scene detail.
 | --- | --- |
 | [`src/audio/Session.zig`](src/audio/Session.zig) | Playback/capture/seek transitions, track queue orchestration, A/B looping and user notices |
 | [`src/audio/Queue.zig`](src/audio/Queue.zig) | Session track queue, repeat modes and A/B loop bounds without raylib state |
-| [`src/audio/processor.zig`](src/audio/processor.zig) | Mono waveform smoothing, FFT, RMS and beat detection |
+| [`src/audio/processor.zig`](src/audio/processor.zig) | Audio callbacks, queue drain, source resets and current result |
+| [`src/audio/analysis.zig`](src/audio/analysis.zig) | Per-stream waveform smoothing, FFT, RMS and beat detection with explicit inputs |
 | [`src/audio/SampleQueue.zig`](src/audio/SampleQueue.zig) | Bounded stereo PCM transfer from callbacks to analysis |
 | [`src/audio/playback.zig`](src/audio/playback.zig) | File playback, refill worker control, and preview-job lifetime |
 | [`src/audio/capture.zig`](src/audio/capture.zig) | Native device enumeration, selection, and capture |
@@ -137,6 +138,13 @@ otherwise `playback.zig` records natural end-of-track transitions atomically in
 wraps, or stops cleanly while keeping the active track if a queued file fails.
 
 ### Live analysis
+
+`analysis.Analyzer.update` accepts zero to four stereo blocks and explicit
+elapsed time, gain, smoothing and hold settings. An empty batch advances the
+silence timers. Each instance owns its result, scratch space and beat history.
+The live processor publishes a read-only view of its most recent result.
+The [headless benchmark](docs/development.md#comparing-computation-and-editor-drawing)
+calls the same analysis API directly.
 
 File analysis uses raylib's mixed-audio callback. The build sets the mixer and capture rate to the same 44,100 Hz so FFT bin frequencies follow the analysis configuration across output devices. Live capture uses a thin C
 miniaudio adapter; `capture.zig` bridges it into Zig. `SampleQueue` transfers
