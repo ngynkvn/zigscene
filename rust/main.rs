@@ -48,3 +48,32 @@ fn main() -> ExitCode {
     }
     ExitCode::SUCCESS
 }
+
+/// Exercise the same host interface as the Cargo executable under Xvfb.
+/// Keep settings and preset writes isolated from the developer's own profile.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+#[ignore = "requires an X11 display and OpenGL"]
+fn desktop_lifecycle() {
+    use std::{fs, process};
+    let dir = env::temp_dir().join(format!("zigscene-smoke-{}", process::id()));
+    fs::create_dir(&dir).unwrap();
+    let settings = dir.join("settings.conf");
+    let path = settings.as_os_str().as_encoded_bytes();
+    fs::write(&settings, b"audio.volume=0.25\n").unwrap();
+    let args = [b"--scene=src/scripting/examples/orbit.lua".as_slice()];
+    let opts = cli::Launch::from(cli::parse(args).unwrap());
+    // SAFETY: args, opts and path remain valid throughout the session.
+    unsafe {
+        let app = zs_open(&opts, path.as_ptr(), path.len());
+        assert!(!app.is_null());
+        for _ in 0..6 {
+            driver::zs_frame(app, &*zs_host());
+        }
+        zs_close(app);
+    }
+    let saved = fs::read_to_string(&settings).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(saved.lines().any(|s| s == "audio.volume=0.25"));
+    assert!(saved.contains("interface.panel_width="));
+}

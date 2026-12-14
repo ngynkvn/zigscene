@@ -332,7 +332,7 @@ test "a fresh hit reaches waveform and motion on its first analyzed frame" {
 }
 
 test "Rust and reference agree on successive PCM batches, spikes, gaps and resets" {
-    if (!rust.enabled) return;
+    if (!rust.enabled) return error.SkipZigTest;
     defer selectSource(.none);
     const held_before = smoothing_held;
     defer smoothing_held = held_before;

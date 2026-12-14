@@ -33,6 +33,7 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+          xvfb-run -a cargo test --locked --bin zigscene -- --ignored
           cargo build --release --locked
 
       - name: Run tests

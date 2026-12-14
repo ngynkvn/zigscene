@@ -87,3 +87,22 @@ test "onsets bypass a slow rise while gradual swells and releases stay smooth" {
     motion.update(1.0 / 144.0, 0, false);
     try std.testing.expect(motion.energy > 0 and motion.energy < hit);
 }
+
+test "Rust and Zig motion agree through beats, pauses and long frames" {
+    if (!@import("../rust.zig").enabled) return error.SkipZigTest;
+    var motion: Motion = .{};
+    var reference = motion;
+    for (0..600) |i| {
+        const dt: f32 = switch (i % 4) {
+            0 => -0.1,
+            1 => 0.016,
+            2 => 0.25,
+            else => 0.008,
+        };
+        const rms: f32 = if (i % 5 == 0) 0 else @abs(@sin(@as(f32, @floatFromInt(i)) * 0.17));
+        const beat = i % 17 == 0;
+        motion.update(dt, rms, beat);
+        reference.referenceUpdate(dt, rms, beat);
+        try std.testing.expectEqualDeep(reference, motion);
+    }
+}

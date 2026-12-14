@@ -54,6 +54,7 @@ preset storage and raylib rendering, including the same shaders.
 
 ```sh
 cargo test --locked
+xvfb-run -a cargo test --locked --bin zigscene -- --ignored  # Linux desktop
 zig build check
 dev/parity.sh                   # or xvfb-run -a dev/parity.sh on Linux
 zig build run -Dui-smoke=true
@@ -224,6 +225,12 @@ when comparing runs. Measure memory and timing rather than extrapolating from
 track duration. On Linux, `/proc/self/status` exposes peak resident memory as
 `VmHWM`; its reported file length is zero, so read its contents rather than
 allocating from the file length.
+
+Compare audio processing on the same machine with
+`zig build run -Dengine-bench=true -Doptimize=safe` and repeat with
+`-Drust=false`. Each run warms up first, then reports the median cost of queue
+submission, waveform smoothing, beat and peak detection, FFT and band analysis
+per 1,024-frame stereo block. No audio hardware or window is used.
 
 Use `zig build run -Dscene-bench=true -Doptimize=safe` to measure the
 built-in scene with synthetic PCM and no audible output or preference changes.

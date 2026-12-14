@@ -1,7 +1,8 @@
 //! C ABI shared with the Rust real-time engine. No Zig slices or optional
 //! pointers cross this boundary. Buffers are borrowed for a single call.
 const audio = @import("core/config.zig").Audio;
-pub const enabled = @import("options").rust;
+// The standalone audio tests have no build options or C math library.
+pub const enabled = if (@import("builtin").is_test and !@import("builtin").link_libc) false else @import("options").rust;
 const N = audio.buffer_size;
 comptime {
     if (N != 1024 or audio.channels != 2 or audio.sample_rate != 44100) @compileError("Update the Rust analysis format");

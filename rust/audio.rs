@@ -89,19 +89,31 @@ fn transform(data: &mut [[f32; 2]; N], bins: &mut [f32; N / 2]) -> [f32; 3] {
             data.swap(i, j);
         }
     }
-    let mut size = 2;
-    while size <= N {
-        for group in data.chunks_exact_mut(size) {
-            let (a, b) = group.split_at_mut(size / 2);
-            for ((u, v), &[c, s]) in a.iter_mut().zip(b).zip(ROTATIONS.iter().step_by(N / size)) {
+    // Fixed stage sizes let the compiler unroll small butterflies and
+    // vectorize the later stages without changing the summation order.
+    #[inline(always)]
+    fn stage<const SIZE: usize>(data: &mut [[f32; 2]; N]) {
+        for group in data.as_chunks_mut::<SIZE>().0 {
+            let (a, b) = group.split_at_mut(SIZE / 2);
+            for (k, (u, v)) in a.iter_mut().zip(b).enumerate() {
+                let [c, s] = ROTATIONS[k * (N / SIZE)];
                 let re = c * v[0] - s * v[1];
                 let im = c * v[1] + s * v[0];
                 *v = [u[0] - re, u[1] - im];
                 *u = [u[0] + re, u[1] + im];
             }
         }
-        size *= 2;
     }
+    stage::<2>(data);
+    stage::<4>(data);
+    stage::<8>(data);
+    stage::<16>(data);
+    stage::<32>(data);
+    stage::<64>(data);
+    stage::<128>(data);
+    stage::<256>(data);
+    stage::<512>(data);
+    stage::<1024>(data);
     for (bin, [re, im]) in bins.iter_mut().zip(data.iter()) {
         *bin = sqrt(re * re + im * im) / N as f32;
     }
@@ -153,14 +165,23 @@ impl Analysis {
         let mut data = [[0.; 2]; N];
         for pcm in blocks {
             let mut sums = [0.0f32; 4];
-            let mut peak = 0.0f32;
+            let mut peaks = [0.0f32; 4];
             // Match the reference four-lane reduction, including its rounding.
-            for (i, (pair, bin)) in pcm.as_chunks::<2>().0.iter().zip(&mut data).enumerate() {
-                let (l, r) = (finite(pair[0]), finite(pair[1]));
-                peak = peak.max(l.abs()).max(r.abs());
-                sums[i % 4] += l * l + r * r;
-                bin[0] = l + r;
+            for (stereo, bins) in pcm
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .zip(data.as_chunks_mut::<4>().0)
+            {
+                for lane in 0..4 {
+                    let l = finite(stereo[2 * lane]);
+                    let r = finite(stereo[2 * lane + 1]);
+                    peaks[lane] = peaks[lane].max(l.abs().max(r.abs()));
+                    sums[lane] += l * l + r * r;
+                    bins[lane][0] = l + r;
+                }
             }
+            let peak = peaks.into_iter().fold(0.0, f32::max);
             let energy = (sums[0] + sums[1] + sums[2] + sums[3]) / (N * 2) as f32;
             let rms = sqrt(energy);
             let snap = !settings.held && onset(rms, self.previous);

@@ -98,6 +98,10 @@ pub const Halo = struct {
     pub fn updateWith(self: *Halo, dt_seconds: f32, spectrum: []const f32, spin: f32) void {
         const rust = @import("../../rust.zig");
         if (rust.enabled) return rust.zs_halo(&self.levels, &self.phase, dt_seconds, spectrum.ptr, spectrum.len, spin);
+        self.updateReference(dt_seconds, spectrum, spin);
+    }
+
+    fn updateReference(self: *Halo, dt_seconds: f32, spectrum: []const f32, spin: f32) void {
         const dt = std.math.clamp(dt_seconds, 0, max_frame_dt_seconds);
         self.phase = @mod(self.phase + dt * spin, std.math.tau);
         const attack = 1 - @exp(-dt / level_attack_seconds);
@@ -235,5 +239,22 @@ test "halo responds equally to every bin in a spoke and ignores DC" {
                 try std.testing.expect(level > 0.35);
             } else try std.testing.expectEqual(@as(f32, 0), level);
         }
+    }
+}
+
+test "Rust halo matches all 96 spokes, including reverse rotation and partial spectra" {
+    if (!@import("../../rust.zig").enabled) return error.SkipZigTest;
+    var halo: Halo = .{};
+    var reference = halo;
+    var bins: [512]f32 = undefined;
+    for (&bins, 0..) |*value, i| value.* = @abs(@sin(@as(f32, @floatFromInt(i))));
+    for (0..360) |i| {
+        const spin: f32 = if (i % 7 == 0) 2.25 else -1.1;
+        const spectrum = bins[0 .. (i * 17) % 513];
+        const dt: f32 = if (i % 5 == 0) 0.5 else 1.0 / 60.0;
+        halo.updateWith(dt, spectrum, spin);
+        reference.updateReference(dt, spectrum, spin);
+        try std.testing.expectEqual(reference.phase, halo.phase);
+        try std.testing.expectEqualSlices(f32, &reference.levels, &halo.levels);
     }
 }
