@@ -1,5 +1,5 @@
 use super::*;
-use preview::Bin;
+
 impl App {
     pub fn repeat(&mut self) {
         self.player.repeat = (self.player.repeat + 1) % 3;
@@ -330,28 +330,13 @@ impl App {
             );
             return;
         }
-        let bins = &self.player.preview.bins;
-        let cols = r.2 as usize;
-        if !bins.is_empty() {
-            for x in 0..cols {
-                let b = Bin::column(bins, x, cols);
-                let bands = b.bands.map(f64::sqrt);
-                let total = bands.iter().sum::<f64>().max(1e-8);
-                let amp = 17. * b.peak.min(1.);
-                let center = r.1 + 19.;
-                let pos = r.0 + x as f32;
-                fill(Rect(pos, center - amp, 1., 2. * amp), gray(94));
-                let height = 17. * ((b.square / b.count.max(1) as f64).sqrt() as f32).min(1.);
-                let mut top = center - height;
-                for (band, c) in bands
-                    .into_iter()
-                    .zip([Color(238, 111, 119, 255), GREEN, BLUE])
-                {
-                    let h = height * 2. * (band / total) as f32;
-                    fill(Rect(pos, top, 1., h), c);
-                    top += h;
-                }
-            }
+        if let Some(message) = self
+            .player
+            .preview
+            .draw(r, self.player.played / self.player.length.max(0.001))
+        {
+            self.ui
+                .text(Rect(r.0 + 10., r.1, r.2 - 15., r.3), message, MUTED);
         }
         let px = |t: f32| r.0 + r.2 * (t / self.player.length.max(0.001)).clamp(0., 1.);
         if let Some(a) = self.player.range.a {
@@ -365,13 +350,13 @@ impl App {
             }
         }
         fill(Rect(px(self.player.played), r.1, 1.5, r.3), WHITE);
-        if self.ui.hover(r) {
-            let t = self.player.length * (self.ui.mouse.0 - r.0) / r.2;
+        if self.ui.hover(r) || self.player.scrubbing() {
+            let t = self.player.length * ((self.ui.mouse.0 - r.0) / r.2).clamp(0., 1.);
             let tag = Rect(px(t).min(w - 70.), r.1 - 22., 60., 20.);
             fill(tag, gray(22));
             self.ui.label(tag, &timer(t), 11., TEXT, true);
-            if self.ui.held {
-                self.player.seek(t)
+            if self.ui.click || self.player.scrubbing() {
+                self.player.scrub_to(t)
             }
         } else if !full {
             self.ui.text(

@@ -50,6 +50,8 @@ enum Menu {
     Effects,
     Patches,
     Save,
+    Duplicate(usize),
+    Delete(usize),
     AudioPath,
     ScenePath,
     Search,
@@ -657,11 +659,15 @@ impl App {
         {
             self.before = Some(self.studio.clone())
         }
+        if !self.ui.held || old.player < 30. || self.menu.is_some() {
+            self.player.end_scrub()
+        }
         self.keys(old);
         self.player.update();
         let l = self.layout();
         let ui = &self.ui;
-        let accepts = !l.scene_only
+        let accepts = !self.player.scrubbing()
+            && !l.scene_only
             && self.menu.is_none()
             && !self.welcome
             && l.canvas.has(ui.mouse)
@@ -727,6 +733,9 @@ impl App {
             !l.scene_only && self.net.open,
             self.compact,
         );
+        if l.player > 30. && !self.player.capturing {
+            self.player.preview.prepare(l.w, scale)
+        }
         unsafe {
             BeginDrawing();
             ClearBackground(if self.black {

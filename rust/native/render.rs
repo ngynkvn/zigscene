@@ -54,9 +54,9 @@ impl Drop for Program {
         }
     }
 }
-struct Buffer(Target);
+pub(super) struct Buffer(pub(super) Target);
 impl Buffer {
-    fn new(V(w, h): V) -> Self {
+    pub(super) fn new(V(w, h): V) -> Self {
         unsafe {
             let rt = LoadRenderTexture(w as i32, h as i32);
             BeginTextureMode(rt);

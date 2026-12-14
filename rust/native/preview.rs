@@ -1,4 +1,9 @@
 //! Bounded-memory streaming seek overview with per-channel Linkwitz-Riley filters.
+use super::{
+    ffi::*,
+    render::Buffer,
+    widgets::{fill, gray},
+};
 use std::{
     ffi::{CString, c_char, c_void},
     sync::{
@@ -154,11 +159,13 @@ pub struct Preview {
     job: Option<JoinHandle<Vec<Bin>>>,
     next: Option<(CString, i32)>,
     cancel: Arc<AtomicBool>,
-    pub bins: Vec<Bin>,
+    bins: Vec<Bin>,
+    cache: Option<Buffer>,
 }
 impl Preview {
     pub fn request(&mut self, path: CString, kind: i32) {
         self.bins.clear();
+        self.cache = None;
         self.cancel.store(true, Ordering::Relaxed);
         self.next = Some((path, kind));
         self.poll()
@@ -185,5 +192,114 @@ impl Drop for Preview {
         if let Some(job) = self.job.take() {
             let _ = job.join();
         }
+    }
+}
+
+const COLORS: [Color; 3] = [
+    Color(244, 107, 112, 255),
+    Color(105, 220, 150, 255),
+    Color(100, 174, 255, 255),
+];
+impl Bin {
+    fn weights(self) -> [f32; 3] {
+        let bands = self.bands.map(|energy| energy.sqrt() as f32);
+        let sum = bands.iter().sum::<f32>();
+        if sum > 0. {
+            bands.map(|v| v / sum)
+        } else {
+            bands
+        }
+    }
+}
+impl Preview {
+    // Rasterize only when the track or physical dock size changes. This runs
+    // before BeginDrawing so the offscreen projection never inherits UI scaling.
+    pub fn prepare(&mut self, window_width: f32, scale: f32) {
+        if self.bins.is_empty() {
+            return;
+        }
+        let dpi = unsafe { GetWindowScaleDPI() };
+        let w = ((window_width - 198.) * scale * dpi.0.max(1.))
+            .round()
+            .max(1.);
+        let h = (38. * scale * dpi.1.max(1.)).round().max(1.);
+        if self
+            .cache
+            .as_ref()
+            .is_some_and(|cache| cache.0.tex.w == w as i32 && cache.0.tex.h == h as i32)
+        {
+            return;
+        }
+        let cache = Buffer::new(V(w, h));
+        if !unsafe { IsRenderTextureValid(cache.0) } {
+            return;
+        }
+        unsafe {
+            BeginTextureMode(cache.0);
+            ClearBackground(gray(30));
+        }
+        let center = h / 2.;
+        for x in 0..w as usize {
+            let b = Bin::column(&self.bins, x, w as usize);
+            let peak = b.peak.min(1.) * h * 0.44;
+            let rms = ((b.square / b.count.max(1) as f64).sqrt() as f32).min(1.) * h * 0.44;
+            let mut offset = 0.;
+            for (weight, color) in b.weights().into_iter().zip(COLORS) {
+                let band = peak * weight;
+                let dim = |c: u8| ((c as u16 + 30) / 2) as u8;
+                let muted = Color(dim(color.0), dim(color.1), dim(color.2), 255);
+                for (height, tint) in [(band, muted), ((rms - offset).min(band), color)] {
+                    if height > 0. {
+                        fill(Rect(x as f32, center - offset - height, 1., height), tint);
+                        fill(Rect(x as f32, center + offset, 1., height), tint);
+                    }
+                }
+                offset += band;
+            }
+        }
+        unsafe { EndTextureMode() }
+        self.cache = Some(cache)
+    }
+    pub fn draw(&self, r: Rect, progress: f32) -> Option<&'static str> {
+        let Some(buffer) = &self.cache else {
+            return Some(if self.job.is_some() {
+                "Building waveform..."
+            } else {
+                "Waveform unavailable. Seeking still works."
+            });
+        };
+        let t = buffer.0.tex;
+        let split = progress.clamp(0., 1.);
+        for (offset, width, tint) in [(0., split, WHITE), (split, 1. - split, gray(166))] {
+            if width <= 0. {
+                continue;
+            }
+            let src = Rect(offset * t.w as f32, 0., width * t.w as f32, -(t.h as f32));
+            let dst = Rect(r.0 + offset * r.2, r.1, width * r.2, r.3);
+            unsafe { DrawTexturePro(t, src, dst, V::default(), 0., tint) }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn waveform_preserves_peaks_and_uses_relative_band_rms() {
+        let low = Bin {
+            peak: 0.9,
+            bands: [9., 0., 0.],
+            ..Default::default()
+        };
+        let mid = Bin {
+            peak: 0.5,
+            bands: [0., 1., 0.],
+            ..Default::default()
+        };
+        let pixel = Bin::column(&[low, mid], 0, 1);
+        assert_eq!(pixel.peak, 0.9);
+        assert_eq!(pixel.weights(), [0.75, 0.25, 0.]);
+        assert_eq!(Bin::default().weights(), [0.; 3]);
     }
 }

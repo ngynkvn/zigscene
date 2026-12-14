@@ -530,7 +530,7 @@ impl App {
         if let Some(i) = self.selected_preset {
             if self
                 .ui
-                .button(Rect(12., *y, w * 0.5 - 2., 24.), "Update", false)
+                .button(Rect(12., *y, w / 3. - 3., 24.), "Update", false)
             {
                 let name = self.library.presets[i].name.clone();
                 self.library.presets[i] = self.studio.preset(name);
@@ -538,16 +538,16 @@ impl App {
             }
             if self
                 .ui
-                .button(Rect(14. + w * 0.5, *y, w * 0.5 - 2., 24.), "Delete", false)
+                .button(Rect(12. + w / 3., *y, w / 3. - 3., 24.), "Duplicate", false)
             {
-                let name = self.library.presets.remove(i).name;
-                for cue in &mut self.library.cues {
-                    if cue.as_deref() == Some(&name) {
-                        *cue = None
-                    }
-                }
-                self.selected_preset = None;
-                self.save_library()
+                self.open_menu(Menu::Duplicate(i));
+                self.query = format!("{} copy", self.library.presets[i].name);
+            }
+            if self
+                .ui
+                .button(Rect(12. + 2. * w / 3., *y, w / 3., 24.), "Delete", false)
+            {
+                self.open_menu(Menu::Delete(i))
             }
             *y += 30.;
         }
@@ -699,6 +699,43 @@ impl App {
             self.menu = None;
             return;
         }
+        if let Menu::Delete(i) = m {
+            let x = (l.w - 390.) / 2.;
+            let y = (l.h - 130.) / 2.;
+            fill(Rect(0., 0., l.w, l.h), Color(0, 0, 0, 130));
+            round(Rect(x, y, 390., 130.), 7., gray(52));
+            self.ui.text(
+                Rect(x + 15., y + 10., 360., 27.),
+                "Delete this saved look and its cue assignments?",
+                TEXT,
+            );
+            self.ui.text(
+                Rect(x + 15., y + 39., 360., 25.),
+                &self.library.presets[i].name,
+                AMBER,
+            );
+            if self
+                .ui
+                .button(Rect(x + 15., y + 82., 175., 30.), "Cancel   Esc", true)
+            {
+                self.menu = None
+            }
+            if self
+                .ui
+                .button(Rect(x + 200., y + 82., 175., 30.), "Delete look", false)
+            {
+                let name = self.library.presets.remove(i).name;
+                for cue in &mut self.library.cues {
+                    if cue.as_deref() == Some(&name) {
+                        *cue = None
+                    }
+                }
+                self.selected_preset = None;
+                self.menu = None;
+                self.save_library();
+            }
+            return;
+        }
         let before = self.query.len();
         if key(259) {
             self.query.pop();
@@ -777,6 +814,8 @@ impl App {
             Menu::Add => "Add operator",
             Menu::Effects => "Insert effect before Output",
             Menu::Save => "Save look as",
+            Menu::Duplicate(_) => "Duplicate look as",
+            Menu::Delete(_) => unreachable!(),
             Menu::Commands => "Commands",
             Menu::Search => "Find parameter",
             Menu::Patches => "Switch patch",
@@ -828,13 +867,20 @@ impl App {
             let text = self.query.trim().to_string();
             self.menu = None;
             match m {
-                Menu::Save if !text.is_empty() => {
+                Menu::Save | Menu::Duplicate(_) if !text.is_empty() => {
                     if self.library.presets.iter().any(|p| p.name == text) {
                         self.message = "Name in use. Select the look and choose Update.".into()
                     } else if text.len() > 63 || self.library.presets.len() >= 24 {
                         self.message = "Use up to 63 bytes for the name and 24 looks.".into()
                     } else {
-                        self.library.presets.push(self.studio.preset(text));
+                        let item = if let Menu::Duplicate(i) = m {
+                            let mut copy = self.library.presets[i].clone();
+                            copy.name = text;
+                            copy
+                        } else {
+                            self.studio.preset(text)
+                        };
+                        self.library.presets.push(item);
                         self.selected_preset = Some(self.library.presets.len() - 1);
                         self.save_library()
                     }

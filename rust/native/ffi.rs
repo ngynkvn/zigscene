@@ -59,6 +59,12 @@ pub struct Music {
     kind: i32,
     data: *mut c_void,
 }
+impl Music {
+    pub fn last_position(self, duration: f32) -> f32 {
+        let rate = self.stream.2;
+        (duration - if rate > 0 { 1. / rate as f32 } else { 0. }).max(0.)
+    }
+}
 type AudioCallback = extern "C" fn(*mut c_void, u32);
 pub const WHITE: Color = Color(255, 255, 255, 255);
 pub const BLANK: Color = Color(0, 0, 0, 0);
@@ -160,6 +166,8 @@ unsafe extern "C" {
     pub fn EndBlendMode();
     pub fn BeginScissorMode(x: i32, y: i32, width: i32, height: i32);
     pub fn EndScissorMode();
+    pub fn GetWindowScaleDPI() -> V;
+    pub fn IsRenderTextureValid(target: Target) -> bool;
     pub fn LoadRenderTexture(width: i32, height: i32) -> Target;
     pub fn UnloadRenderTexture(target: Target);
     pub fn BeginTextureMode(target: Target);

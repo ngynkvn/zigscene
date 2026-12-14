@@ -50,6 +50,7 @@ sandbox, file chooser and audio backends with the system C compiler.
 ```sh
 dev/native-deps.sh
 cargo test --locked --no-default-features --features standalone
+cargo test --locked --no-default-features --features standalone --lib -- --ignored # playback device
 cargo run --locked --no-default-features --features standalone --bin zigscene-rs -- song.wav
 xvfb-run -a dev/standalone-parity.sh
 ```

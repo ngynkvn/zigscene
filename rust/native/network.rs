@@ -16,6 +16,9 @@ pub struct Network {
     cable: Option<u16>,
     last_click: f64,
     mod_param: usize,
+    inspected: Option<u16>,
+    inspector_scroll: f32,
+    inspector_limit: f32,
 }
 impl Network {
     pub fn new(open: bool) -> Self {
@@ -97,8 +100,16 @@ impl Network {
         self.fit = false;
     }
     fn inspector(&mut self, ui: &mut Ui, g: &mut Graph, r: Rect) {
+        if self.inspected != self.selection {
+            self.inspector_scroll = 0.;
+            self.inspected = self.selection
+        }
+        if ui.hover(r) {
+            self.inspector_scroll =
+                (self.inspector_scroll - ui.wheel * 36.).clamp(0., self.inspector_limit)
+        }
         fill(r, gray(45));
-        let mut y = r.1 + 8.;
+        let mut y = r.1 + 8. - self.inspector_scroll;
         let x = r.0 + 9.;
         let w = r.2 - 18.;
         let Some(id) = self.selection else {
@@ -130,7 +141,21 @@ impl Network {
             if ui.button(slot, "+", self.mod_param == i) {
                 self.mod_param = i
             }
-            if ui.slider(
+            let names = n.kind.choices();
+            if i == 0 && !names.is_empty() {
+                let value = n.params[i].round() as usize;
+                let middle = Rect(x + 48., y, w - 73., 25.);
+                let back = ui.button(Rect(x + 23., y, 23., 25.), "<", false);
+                let label_pressed = ui.button(middle, names[value], false);
+                let forward =
+                    ui.button(Rect(x + w - 23., y, 23., 25.), ">", false) || label_pressed;
+                if ui.hover(middle) && ui.right {
+                    n.params[i] = *default
+                } else if back || forward {
+                    n.params[i] =
+                        ((value + if back { names.len() - 1 } else { 1 }) % names.len()) as f32;
+                }
+            } else if ui.slider(
                 Rect(x + 23., y, w - 23., 25.),
                 label,
                 &mut n.params[i],
@@ -218,6 +243,20 @@ impl Network {
                     y += 29.;
                 }
             }
+        }
+        self.inspector_limit = (y + 8. + self.inspector_scroll - r.1 - r.3).max(0.);
+        self.inspector_scroll = self.inspector_scroll.min(self.inspector_limit);
+        if self.inspector_limit > 0. {
+            let h = r.3 * r.3 / (r.3 + self.inspector_limit);
+            fill(
+                Rect(
+                    r.0 + r.2 - 4.,
+                    r.1 + (r.3 - h) * self.inspector_scroll / self.inspector_limit,
+                    3.,
+                    h,
+                ),
+                gray(120),
+            );
         }
     }
     pub fn draw(
@@ -311,7 +350,10 @@ impl Network {
         };
         let area = Rect(r.0, r.1 + 34., r.2 - iw, r.3 - 34.);
         if iw > 0. {
-            self.inspector(ui, g, Rect(r.0 + r.2 - iw, r.1 + 34., iw, area.3));
+            let bounds = Rect(r.0 + r.2 - iw, r.1 + 34., iw, area.3);
+            ui.clip(bounds);
+            self.inspector(ui, g, bounds);
+            ui.end_clip();
         }
         let viewport = (area.0, area.2, area.3);
         if self.fit || self.viewport != Some(viewport) {
@@ -452,7 +494,15 @@ impl Network {
                     c
                 },
             );
-            let txt = if n.bypass { "Bypassed" } else { n.kind.name() };
+            let txt = if n.bypass {
+                "Bypassed"
+            } else if n.kind.signal() {
+                // Use the effective channel, including modulation.
+                let value = renderer.signals.params(g, n)[0].round() as usize;
+                n.kind.choices()[value]
+            } else {
+                n.kind.name()
+            };
             ui.label(
                 Rect(r.0 + 5. * z, r.1, r.2 - 10. * z, 23. * z),
                 txt,

@@ -166,6 +166,7 @@ pub struct Player {
     pub playing: bool,
     pub capturing: bool,
     resume: bool,
+    scrub: Option<(bool, f32)>,
     pub mode: i32,
     pub devices: Vec<String>,
     pub device: i32,
@@ -219,6 +220,7 @@ impl Player {
             playing: false,
             capturing: false,
             resume: false,
+            scrub: None,
             mode: 1,
             devices: vec![],
             device: -1,
@@ -288,6 +290,7 @@ impl Player {
             self.notice = "Capture unavailable. Check Devices.".into();
             return;
         }
+        self.end_scrub();
         self.resume = self.playing;
         if self.playing {
             self.toggle()
@@ -350,6 +353,7 @@ impl Player {
         self.played = 0.;
         self.range = Loop::default();
         self.playing = true;
+        self.scrub = None;
         self.notice.clear();
         let ext = path
             .extension()
@@ -358,6 +362,8 @@ impl Player {
             .to_lowercase();
         if let Some(k) = ["mp3", "wav", "ogg", "flac"].iter().position(|&s| s == ext) {
             self.preview.request(name, k as i32)
+        } else {
+            self.preview = Preview::default()
         }
         true
     }
@@ -405,6 +411,7 @@ impl Player {
                 self.length = 0.;
                 self.played = 0.;
                 self.range = Loop::default();
+                self.scrub = None;
                 self.preview = Preview::default();
                 if !self.capturing {
                     self.source(0)
@@ -477,20 +484,60 @@ impl Player {
             self.source(if self.playing { 1 } else { 0 })
         }
     }
-    pub fn seek(&mut self, t: f32) {
-        if self.capturing || !t.is_finite() {
+    pub fn scrubbing(&self) -> bool {
+        self.scrub.is_some()
+    }
+    pub fn scrub_to(&mut self, t: f32) {
+        if self.capturing || self.length <= 0. {
             return;
         }
+        let was_playing = if let Some((resume, previous)) = self.scrub {
+            if previous == t {
+                return;
+            }
+            resume
+        } else {
+            let playing = self.playing;
+            if playing {
+                self.toggle()
+            }
+            playing
+        };
+        self.scrub = Some((was_playing, t));
+        self.seek(t)
+    }
+    pub fn end_scrub(&mut self) {
+        if let Some((true, _)) = self.scrub.take()
+            && !self.playing
+            && !self.capturing
+        {
+            self.toggle()
+        }
+    }
+    fn seek(&mut self, t: f32) {
+        if self.capturing || self.queue.is_empty() || !t.is_finite() {
+            return;
+        }
+        self.source(0);
         let mut data = self.stream.lock().unwrap();
         if let Some(track) = data.track {
-            self.played = t.clamp(0., self.length);
+            self.played = t.clamp(0., track.last_position(self.length));
             data.ended = false;
+            data.stopped = false;
+            // SeekMusicStream alone retains raylib's previous buffer cursor.
             unsafe {
+                PlayMusicStream(track);
+                PauseMusicStream(track);
                 SeekMusicStream(track, self.played);
-                UpdateMusicStream(track)
+                UpdateMusicStream(track);
+                if self.playing {
+                    ResumeMusicStream(track)
+                }
             }
             drop(data);
-            self.source(if self.playing { 1 } else { 0 })
+            if self.playing {
+                self.source(1)
+            }
         }
     }
     pub fn update(&mut self) {
@@ -511,10 +558,6 @@ impl Player {
             && (self.played >= b || ended)
         {
             self.seek(a);
-            if ended {
-                self.playing = false;
-                self.toggle()
-            }
             return;
         }
         if ended {
@@ -547,6 +590,52 @@ impl Drop for Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires a playback device or virtual sink"]
+    fn playback_survives_scrubbing_reordering_and_bad_files() {
+        // Two seconds of silence in a mono PCM WAV.
+        let path =
+            std::env::temp_dir().join(format!("zigscene-playback-{}.wav", std::process::id()));
+        let mut wav = b"RIFF".to_vec();
+        wav.extend(32036u32.to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend([1, 0, 1, 0]);
+        wav.extend(8000u32.to_le_bytes());
+        wav.extend(16000u32.to_le_bytes());
+        wav.extend([2, 0, 16, 0]);
+        wav.extend(b"data");
+        wav.extend(32000u32.to_le_bytes());
+        wav.resize(32044, 0);
+        std::fs::write(&path, wav).unwrap();
+        let mut player = Player::new();
+        assert!(player.ready);
+        player.load(vec![path.clone(), path.clone()]);
+        assert!(player.playing);
+        player.swap(0, 1);
+        assert_eq!(player.index, 1);
+        player.remove(0);
+        assert_eq!(player.index, 0);
+        player.scrub_to(1.);
+        assert!(!player.playing);
+        player.end_scrub();
+        assert!(player.playing);
+        player.toggle();
+        player.scrub_to(0.5);
+        player.end_scrub();
+        player.update();
+        assert!(!player.playing);
+        assert!((player.played - 0.5).abs() < 0.03, "{}", player.played);
+        player.load(vec![path.with_extension("missing.wav")]);
+        assert_eq!(player.queue, std::slice::from_ref(&path));
+        assert!(!player.notice.is_empty());
+        player.remove(0);
+        assert!(player.queue.is_empty());
+        assert_eq!(player.length, 0.);
+        drop(player);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn range_swaps_and_clamps() {
         let mut r = Loop::default();

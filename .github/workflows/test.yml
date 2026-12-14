@@ -87,12 +87,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libx11-dev libxrandr-dev libxi-dev libxinerama-dev \
-            libgl1-mesa-dev libxcursor-dev xvfb xauth gcc-mingw-w64-x86-64
+            libgl1-mesa-dev libxcursor-dev xvfb xauth gcc-mingw-w64-x86-64 pulseaudio
           dev/native-deps.sh
       - name: Test the independent Cargo build
         run: |
           cargo clippy --locked --no-default-features --features standalone --all-targets -- -D warnings
           cargo test --locked --no-default-features --features standalone
+      - name: Check playback and scrubbing on a virtual sink
+        run: |
+          pulseaudio --start --exit-idle-time=-1 --load="module-null-sink sink_name=zigscene"
+          PULSE_SINK=zigscene cargo test --locked --no-default-features --features standalone --lib -- --ignored
       - name: Cross-compile for Windows
         run: |
           rustup target add x86_64-pc-windows-gnu

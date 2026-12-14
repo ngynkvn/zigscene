@@ -63,6 +63,18 @@ impl Kind {
             Self::Output => "Output",
         }
     }
+    pub fn choices(self) -> &'static [&'static str] {
+        match self {
+            Self::SigAudio => &[
+                "RMS", "Bass", "Mid", "High", "Peak", "Energy", "Beat", "LFO 1", "LFO 2", "Env 1",
+                "Env 2",
+            ],
+            Self::SigLfo => &["Sine", "Triangle", "Saw", "Square"],
+            Self::SigMath => &["Add", "Multiply", "Max", "Mix 50%", "Invert A"],
+            Self::FxComposite => &["Over", "Add", "Screen", "Multiply", "Diff"],
+            _ => &[],
+        }
+    }
     pub fn controls(self) -> &'static [Range] {
         match self {
             Self::SigAudio => &[
