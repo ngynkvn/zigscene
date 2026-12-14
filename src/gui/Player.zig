@@ -243,9 +243,9 @@ fn drawCompact(audio: *AudioSession, dock: rl.Rectangle) void {
 }
 
 fn drawInputMeter(bounds: rl.Rectangle) void {
-    const db = 20 * @log10(@max(0.001, processor.input_peak));
+    const db = 20 * @log10(@max(0.001, processor.current.input_peak));
     const shown_db: f32 = if (db > -0.5) 0 else db;
-    const clipped = processor.clip_seconds_remaining > 0;
+    const clipped = processor.current.clip_seconds_remaining > 0;
     const color = if (clipped) rl.RED else if (db >= -6) ui.warning else ui.accent;
     var buffer: [32]u8 = undefined;
     const label: [:0]const u8 = if (clipped) "Input clipping" else if (db <= -60) "No input signal" else std.mem.printSentinel(&buffer, "Peak {d:.0} dBFS", .{shown_db}, 0) catch unreachable;

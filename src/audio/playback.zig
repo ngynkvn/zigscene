@@ -520,10 +520,10 @@ test "seeking after playback resets the buffer cursor and preserves pause" {
     var old_audio: [@import("../core/config.zig").Audio.buffer_size * 2]f32 = @splat(0.5);
     processor.audioStreamCallback(&old_audio, @intCast(old_audio.len / 2));
     try std.testing.expect(processor.update(0));
-    try std.testing.expect(processor.rms_energy > 0);
+    try std.testing.expect(processor.current.rms_energy > 0);
     processor.audioStreamCallback(&old_audio, @intCast(old_audio.len / 2));
     seek(4);
-    try std.testing.expectEqual(@as(f32, 0), processor.rms_energy);
+    try std.testing.expectEqual(@as(f32, 0), processor.current.rms_energy);
     try std.testing.expect(!processor.update(0));
     for (processor.curr_buffer) |value| try std.testing.expectEqual(@as(f32, 0), value);
     for (processor.spectrum) |value| try std.testing.expectEqual(@as(f32, 0), value);

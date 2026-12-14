@@ -15,6 +15,21 @@ pub fn build(b: *std.Build) !void {
     const use_rust = b.option(bool, "rust", "Use the experimental Rust engine") orelse true;
     opts.addOption(bool, "rust", use_rust);
     const engine = if (use_rust) rustLibrary(b, target.result) else null;
+    const bench = b.addExecutable(.{
+        .name = "bench-compute",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/engine_bench.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    bench.root_module.addOptions("options", opts);
+    if (engine) |lib| {
+        bench.root_module.addObjectFile(lib);
+        bench.root_module.link_libc = true;
+    }
+    b.step("bench-compute", "Measure analysis, motion, signals and graph ordering without a window").dependOn(&b.addRunArtifact(bench).step);
+
     const tracy_enable = b.option(bool, "tracy_enable", "Enable Tracy integration. Supply path to Tracy source") orelse false;
     const enable_callstack = b.option(
         bool,
@@ -99,6 +114,8 @@ pub fn build(b: *std.Build) !void {
         "src/parity_smoke.zig"
     else if (b.option(bool, "engine-bench", "Measure stereo analysis and FFT time") orelse false)
         "src/engine_bench.zig"
+    else if (b.option(bool, "ui-bench", "Measure editor submission and presentation") orelse false)
+        "src/ui_bench.zig"
     else if (b.option(bool, "scene-bench", "Measure built-in scene frame times") orelse false)
         "src/scene_bench.zig"
     else if (b.option(bool, "ui-smoke", "Render editor screenshots for local visual QA") orelse false)

@@ -112,6 +112,7 @@ unsafe extern "C" {
     pub fn BeginDrawing();
     pub fn EndDrawing();
     pub fn ClearBackground(color: Color);
+    pub fn SetMousePosition(x: i32, y: i32);
     pub fn GetMousePosition() -> V;
     pub fn GetMouseDelta() -> V;
     pub fn GetMouseWheelMove() -> f32;

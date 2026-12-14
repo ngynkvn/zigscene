@@ -1,5 +1,6 @@
 //! Standalone studio. Raylib and the sandboxed Lua runtime are the only
 //! platform interfaces. All session state is owned by the Rust application.
+mod bench;
 mod ffi;
 mod graph;
 mod lua;
@@ -143,8 +144,7 @@ struct App {
     diagnostics: bool,
 }
 impl App {
-    fn new(opts: cli::Options<'_>) -> Self {
-        let folder = config_dir();
+    fn new(opts: cli::Options<'_>, folder: Option<PathBuf>) -> Self {
         let mut studio = Studio::default();
         let mut library = Library::default();
         let mut library_ok = true;
@@ -603,6 +603,14 @@ impl App {
             unsafe { ToggleBorderlessWindowed() }
         }
     }
+    fn draw_editor(&mut self, layout: Layout) {
+        unsafe {
+            render::alpha();
+            self.editor(layout);
+            EndBlendMode();
+        }
+    }
+
     fn frame(&mut self) {
         let dt = unsafe { GetFrameTime() }.max(0.);
         let old = self.layout();
@@ -723,9 +731,7 @@ impl App {
                 self.pet_hint()
             }
             if !l.scene_only {
-                render::alpha();
-                self.editor(l);
-                EndBlendMode();
+                self.draw_editor(l);
             }
             rlPopMatrix();
             EndDrawing();
@@ -758,7 +764,8 @@ fn path_from_bytes(b: &[u8]) -> PathBuf {
 pub fn run() {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let parity = args.len() == 1 && args[0] == "--parity-smoke";
-    let opts = if parity {
+    let bench_ui = args.len() == 1 && args[0] == "--bench-ui";
+    let opts = if parity || bench_ui {
         cli::Options::default()
     } else {
         cli::parse(args.iter().map(|s| s.as_encoded_bytes())).unwrap_or_else(|err| {
@@ -786,8 +793,10 @@ pub fn run() {
     }
     if parity {
         parity::run()
+    } else if bench_ui {
+        bench::run()
     } else {
-        let mut app = App::new(opts);
+        let mut app = App::new(opts, config_dir());
         while !unsafe { WindowShouldClose() } && !(app.compact && key(256) || cmd() && hit('Q')) {
             app.frame()
         }

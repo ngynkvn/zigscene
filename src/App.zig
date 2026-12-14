@@ -159,11 +159,11 @@ fn inputs(self: *App) callconv(.c) void {
 
 fn analyze(self: *App, dt: f32) callconv(.c) void {
     _ = processor.update(dt);
-    self.motion.update(dt, processor.rms_energy, processor.on_beat);
+    self.motion.update(dt, processor.current.rms_energy, processor.current.on_beat);
     Signals.bus.update(dt, .{
-        .rms = processor.rms_energy,
-        .bands = processor.bands,
-        .peak = processor.input_peak,
+        .rms = processor.current.rms_energy,
+        .bands = processor.current.bands,
+        .peak = processor.current.input_peak,
         .energy = self.motion.energy,
         .pulse = self.motion.pulse,
     });
@@ -205,13 +205,13 @@ fn draw(self: *App, dt: f32, view: *const rust.View) callconv(.c) void {
         .height = canvas_h,
         .time = self.elapsed,
         .dt = dt,
-        .rms = processor.rms_energy,
+        .rms = processor.current.rms_energy,
         .energy = self.motion.energy,
         .pulse = self.motion.pulse,
-        .bass = processor.bands[0],
-        .mid = processor.bands[1],
-        .high = processor.bands[2],
-        .beat = @intFromBool(processor.on_beat),
+        .bass = processor.current.bands[0],
+        .mid = processor.current.bands[1],
+        .high = processor.current.bands[2],
+        .beat = @intFromBool(processor.current.on_beat),
         .playing = @intFromBool(self.audio.isFilePlaying()),
         .capturing = @intFromBool(self.audio.captureActive()),
         .progress = if (self.audio.hasFile() and !self.audio.captureActive() and self.audio.timeLength() > 0) std.math.clamp(self.audio.timePlayed() / self.audio.timeLength(), 0, 1) else 0,
@@ -413,13 +413,18 @@ fn renderWindow(self: *App, viewport: Viewport, output_tex: ?rl.rl.Texture2D, al
     } else if (pet.compact()) {
         pet.drawHint();
     } else if (!self.performance.active) {
-        ui.beginDrawing();
-        gui.frame(&self.audio, &self.script, &self.graph_eval);
-        debug.render();
-        ui.endDrawing();
+        self.drawEditor();
     }
     self.applyExitKey();
     const present_start = rl.rl.GetTime();
     rl.EndDrawing();
     return present_start;
+}
+
+/// Draw the editor against the latest scene textures and analysis snapshot.
+pub fn drawEditor(self: *App) void {
+    ui.beginDrawing();
+    gui.frame(&self.audio, &self.script, &self.graph_eval);
+    debug.render();
+    ui.endDrawing();
 }

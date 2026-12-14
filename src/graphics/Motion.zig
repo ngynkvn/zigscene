@@ -10,35 +10,57 @@ energy: f32 = 0,
 pulse: f32 = 0,
 previous_rms: f32 = 0,
 
+pub const Settings = struct {
+    energy_gain: f32,
+    compression: f32,
+    attack_seconds: f32,
+    release_seconds: f32,
+    beat_decay_seconds: f32,
+
+    pub fn current() Settings {
+        return .{
+            .energy_gain = Config.energy_gain,
+            .compression = Config.compression,
+            .attack_seconds = Config.attack_seconds,
+            .release_seconds = Config.release_seconds,
+            .beat_decay_seconds = Config.beat_decay_seconds,
+        };
+    }
+};
+
 pub fn update(self: *Motion, dt_seconds: f32, rms: f32, beat: bool) void {
+    self.step(.current(), dt_seconds, rms, beat);
+}
+
+pub fn step(self: *Motion, params: Settings, dt_seconds: f32, rms: f32, beat: bool) void {
     const rust = @import("../rust.zig");
     if (rust.enabled) {
         var motion: rust.Motion = .{ .energy = self.energy, .pulse = self.pulse, .previous = self.previous_rms };
         rust.zs_motion(&motion, &.{
-            .gain = Config.energy_gain,
-            .compression = Config.compression,
-            .attack = Config.attack_seconds,
-            .release = Config.release_seconds,
-            .decay = Config.beat_decay_seconds,
+            .gain = params.energy_gain,
+            .compression = params.compression,
+            .attack = params.attack_seconds,
+            .release = params.release_seconds,
+            .decay = params.beat_decay_seconds,
         }, dt_seconds, rms, beat);
         self.* = .{ .energy = motion.energy, .pulse = motion.pulse, .previous_rms = motion.previous };
         return;
     }
-    self.referenceUpdate(dt_seconds, rms, beat);
+    self.referenceUpdate(params, dt_seconds, rms, beat);
 }
 
-fn referenceUpdate(self: *Motion, dt_seconds: f32, rms: f32, beat: bool) void {
+fn referenceUpdate(self: *Motion, params: Settings, dt_seconds: f32, rms: f32, beat: bool) void {
     const dt = std.math.clamp(dt_seconds, 0, max_frame_dt_seconds);
-    const level = @max(0, rms) * Config.energy_gain;
-    const target = std.math.clamp(level / (1 + Config.compression * level), 0, max_energy);
-    const time_constant = if (target > self.energy) Config.attack_seconds else Config.release_seconds;
+    const level = @max(0, rms) * params.energy_gain;
+    const target = std.math.clamp(level / (1 + params.compression * level), 0, max_energy);
+    const time_constant = if (target > self.energy) params.attack_seconds else params.release_seconds;
     const blend = 1 - @exp(-dt / @max(time_constant, min_response_seconds));
     self.energy += (target - self.energy) * blend;
     // The rise control shapes gradual swells. Musical onsets must not wait
     // several attack time constants (or the beat detector's initial history).
     if (beat or @import("../audio/analysis/response.zig").isOnset(rms, self.previous_rms)) self.energy = @max(self.energy, target);
     self.previous_rms = rms;
-    self.pulse *= @exp(-dt / @max(Config.beat_decay_seconds, min_response_seconds));
+    self.pulse *= @exp(-dt / @max(params.beat_decay_seconds, min_response_seconds));
     if (beat) self.pulse = 1;
 }
 
@@ -102,7 +124,7 @@ test "Rust and Zig motion agree through beats, pauses and long frames" {
         const rms: f32 = if (i % 5 == 0) 0 else @abs(@sin(@as(f32, @floatFromInt(i)) * 0.17));
         const beat = i % 17 == 0;
         motion.update(dt, rms, beat);
-        reference.referenceUpdate(dt, rms, beat);
+        reference.referenceUpdate(.current(), dt, rms, beat);
         try std.testing.expectEqualDeep(reference, motion);
     }
 }
