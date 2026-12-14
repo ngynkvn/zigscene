@@ -3,7 +3,14 @@
 [Project home](README.md) · [All docs](docs/README.md) ·
 [Development](docs/development.md) · [Lua API](docs/scripting.md)
 
-zigscene is a Zig 0.17 application with raylib rendering/audio, a custom immediate
+The experimental branch also provides a [standalone Rust desktop](docs/development.md#standalone-rust-desktop).
+Its entry point is `rust/standalone.rs`. The Rust app owns the window loop,
+editor, GPU passes and playback. A bounded queue takes stereo PCM from audio
+callbacks, a worker refills streams, and a separate decoder computes the
+seek waveform. The two desktop apps share the DSP modules, GLSL assets,
+C sandbox and audio backends. The following describes the reference host.
+
+The reference host is a Zig 0.17 application with raylib rendering/audio, a custom immediate
 mode GUI, and an embedded Lua 5.4 scene runtime. Native and Emscripten builds use
 the same application, scene, and UI code. Lua controls scene composition and
 animation through a bounded API; Zig owns the window, audio devices, GPU state,

@@ -42,6 +42,17 @@ jobs:
       - name: Check native and Windows release builds
         run: zig build release-build
 
+      - name: Package Windows editor
+        run: |
+          dev/native-deps.sh
+          dev/package-windows.sh zig-out/x86_64-windows/zigscene.exe .tmp/windows
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zigscene-windows-x64
+          path: .tmp/windows
+          if-no-files-found: error
+
       - name: Compare Rust and Zig scene pixels
         run: xvfb-run -a dev/parity.sh
 
@@ -65,6 +76,43 @@ jobs:
           path: |
             .tmp/pet-check
             .tmp/pet-check.log
+
+  standalone:
+    runs-on: ubuntu-latest
+    name: Standalone Rust desktop
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install desktop and cross-build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libx11-dev libxrandr-dev libxi-dev libxinerama-dev \
+            libgl1-mesa-dev libxcursor-dev xvfb xauth gcc-mingw-w64-x86-64
+          dev/native-deps.sh
+      - name: Test the independent Cargo build
+        run: |
+          cargo clippy --locked --no-default-features --features standalone --all-targets -- -D warnings
+          cargo test --locked --no-default-features --features standalone
+      - name: Cross-compile for Windows
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --locked --no-default-features --features standalone --release --target x86_64-pc-windows-gnu --bin zigscene-rs
+          dev/package-windows.sh target/x86_64-pc-windows-gnu/release/zigscene-rs.exe .tmp/windows-rust
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zigscene-rust-windows-x64
+          path: .tmp/windows-rust
+          if-no-files-found: error
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Compare standalone renderer against Zig
+        run: xvfb-run -a dev/standalone-parity.sh
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: standalone-comparison
+          path: .tmp/parity
 
   macos-release-build:
     runs-on: macos-15-intel

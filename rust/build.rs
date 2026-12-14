@@ -2,6 +2,8 @@
 use std::{env, f64::consts::TAU, fs::File, io::Write, path::PathBuf};
 
 fn main() {
+    #[cfg(feature = "standalone")]
+    build_native();
     if env::var_os("CARGO_FEATURE_DESKTOP").is_some() {
         build_host();
     }
@@ -45,6 +47,10 @@ fn build_host() {
     for library in ["zigscene_host", "scene-lua", "raylib", "audio-dialogs"] {
         println!("cargo:rustc-link-lib=static={library}");
     }
+    link_platform();
+}
+
+fn link_platform() {
     let libs: &[&str] = match env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
         "linux" => &[
             "GL", "X11", "Xrandr", "Xi", "Xinerama", "Xcursor", "Xext", "asound", "dl", "pthread",
@@ -69,4 +75,73 @@ fn build_host() {
     for library in libs {
         println!("cargo:rustc-link-lib={library}");
     }
+}
+
+#[cfg(feature = "standalone")]
+fn build_native() {
+    let ray = PathBuf::from("target/native-deps/raylib-30fa673/src");
+    let lua = PathBuf::from("target/native-deps/lua-5.4.9/src");
+    assert!(
+        ray.join("raylib.h").exists() && lua.join("lua.h").exists(),
+        "Run dev/native-deps.sh before building zigscene-rs"
+    );
+    for dir in [
+        ray.as_path(),
+        lua.as_path(),
+        std::path::Path::new("src/audio"),
+        std::path::Path::new("src/scripting"),
+        std::path::Path::new("deps/tinyfiledialogs"),
+    ] {
+        println!("cargo:rerun-if-changed={}", dir.display());
+    }
+    let mut c = cc::Build::new();
+    c.warnings(false)
+        .opt_level(2)
+        .include(&ray)
+        .include(ray.join("external/glfw/include"))
+        .include(&lua)
+        .define("PLATFORM_DESKTOP_GLFW", None)
+        .define("GRAPHICS_API_OPENGL_33", None)
+        .define("AUDIO_DEVICE_SAMPLE_RATE", "44100")
+        .define("RL_DEFAULT_BATCH_BUFFERS", "12")
+        .define("SUPPORT_FILEFORMAT_FLAC", "1");
+    let target = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if target == "linux" {
+        c.define("_GLFW_X11", None).define("_GNU_SOURCE", None);
+    }
+    for f in [
+        "rcore",
+        "raudio",
+        "rshapes",
+        "rtext",
+        "rtextures",
+        "rmodels",
+    ] {
+        c.file(ray.join(format!("{f}.c")));
+    }
+    if target == "macos" {
+        cc::Build::new()
+            .include(&ray)
+            .include(ray.join("external/glfw/include"))
+            .flag("-xobjective-c")
+            .file(ray.join("rglfw.c"))
+            .compile("glfw");
+    } else {
+        c.file(ray.join("rglfw.c"));
+    }
+    for f in "lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib lmathlib lstrlib ltablib lutf8lib".split_whitespace(){
+        c.file(lua.join(format!("{f}.c")));
+    }
+    cc::Build::new()
+        .warnings(false)
+        .opt_level(2)
+        .include(ray.join("external"))
+        .files(["src/audio/capture.c", "src/audio/preview_decoder.c"])
+        .compile("audio_io");
+    c.files([
+        "src/scripting/lua_scene.c",
+        "deps/tinyfiledialogs/tinyfiledialogs.c",
+    ])
+    .compile("zigscene_platform");
+    link_platform();
 }

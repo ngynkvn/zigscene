@@ -17,7 +17,8 @@ fn replay(app: *App, name: []const u8) !void {
     var visible = false;
     for ([_]usize{ 0, 4, 32, 200, 9, 0 }, 0..) |bin, index| {
         for (0..n) |i| {
-            const value = @sin(std.math.tau * @as(f32, @floatFromInt(bin * i)) / n);
+            // Round once to f32 so both drivers feed the exact same PCM to the FFT.
+            const value: f32 = @floatCast(@sin(std.math.tau * @as(f64, @floatFromInt(bin * i)) / n));
             pcm[2 * i] = value;
             pcm[2 * i + 1] = value * 0.75;
         }
@@ -36,7 +37,7 @@ fn replay(app: *App, name: []const u8) !void {
                 break;
             }
         }
-        std.debug.print("PARITY {s} {d} {d}x{d} {x}\n", .{ name, index, image.width, image.height, std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(colors)) });
+        std.debug.print("PARITY {s} {d} {d}x{d} {x}\n", .{ name, index, image.width, image.height, std.hash.Fnv1a_64.hash(std.mem.sliceAsBytes(colors)) });
     }
     if (!visible) return error.BlankScene;
 }

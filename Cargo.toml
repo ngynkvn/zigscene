@@ -3,6 +3,7 @@ name = "zigscene"
 version = "0.2.1"
 edition = "2024"
 publish = false
+default-run = "zigscene"
 build = "rust/build.rs"
 
 [lib]
@@ -19,8 +20,21 @@ codegen-units = 1
 [features]
 default = ["desktop"]
 desktop = []
+standalone = ["dep:cc", "dep:serde", "dep:serde_json"]
 
 [[bin]]
 name = "zigscene"
 path = "rust/main.rs"
 required-features = ["desktop"]
+
+[[bin]]
+name = "zigscene-rs"
+path = "rust/standalone.rs"
+required-features = ["standalone"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+
+[build-dependencies]
+cc = { version = "1", optional = true }

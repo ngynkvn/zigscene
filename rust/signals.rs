@@ -7,17 +7,17 @@ unsafe extern "C" {
 
 #[repr(C)]
 pub struct Lfo {
-    shape: u8,
-    rate: f32,
-    phase: f32,
+    pub(crate) shape: u8,
+    pub(crate) rate: f32,
+    pub(crate) phase: f32,
 }
 #[repr(C)]
 pub struct Envelope {
-    source: u8,
-    gain: f32,
-    attack: f32,
-    release: f32,
-    value: f32,
+    pub(crate) source: u8,
+    pub(crate) gain: f32,
+    pub(crate) attack: f32,
+    pub(crate) release: f32,
+    pub(crate) value: f32,
 }
 
 #[unsafe(no_mangle)]

@@ -8,7 +8,27 @@ audio, patch the music into visual effects, or write a Lua scene.
 
 ## Experimental Rust branch
 
-Build with stable Rust, Zig 0.17.1 and the [native dependencies](docs/development.md#linux-dependencies).
+**Try the standalone Rust editor** on Linux with stable Rust, a C compiler
+and the [native dependencies](docs/development.md#linux-dependencies).
+The setup script downloads and verifies pinned raylib and Lua sources.
+This build runs without Zig.
+
+```sh
+dev/native-deps.sh
+cargo run --locked --release --no-default-features --features standalone --bin zigscene-rs
+```
+
+On Windows, open a successful [branch build](https://github.com/ngynkvn/zigscene/actions/workflows/test.yml?query=branch%3Aexperimental%2Frust)
+and download **zigscene-rust-windows-x64**. Extract it and run
+`zigscene-rs.exe`. The **zigscene-windows-x64** artifact contains the
+comparison editor with the Zig host. Both use the same preset library.
+Close one before opening the other.
+
+Press **Ctrl+K** to search actions, use the arrow keys and Enter to choose,
+and **Ctrl+S** to save. Drop files to play them, or hold **Shift** while
+dropping to append to a queue. Open **Audio / 3** to reorder or remove tracks.
+
+**Run the comparison editor** with stable Rust and Zig 0.17.1.
 
 ```sh
 cargo run --release -- --scene=src/scripting/examples/orbit.lua song.wav

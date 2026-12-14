@@ -1,17 +1,18 @@
 use crate::{audio::onset, exp, sqrt};
 #[repr(C)]
+#[derive(Default)]
 pub struct Motion {
-    energy: f32,
-    pulse: f32,
-    previous: f32,
+    pub(crate) energy: f32,
+    pub(crate) pulse: f32,
+    pub(crate) previous: f32,
 }
 #[repr(C)]
 pub struct Response {
-    gain: f32,
-    compression: f32,
-    attack: f32,
-    release: f32,
-    decay: f32,
+    pub(crate) gain: f32,
+    pub(crate) compression: f32,
+    pub(crate) attack: f32,
+    pub(crate) release: f32,
+    pub(crate) decay: f32,
 }
 
 #[unsafe(no_mangle)]

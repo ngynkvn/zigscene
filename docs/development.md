@@ -39,6 +39,37 @@ The native development build selects X11. The release build step uses raylib's
 default backend configuration, which also needs Wayland development tools.
 See [CI](../.github/workflows/test.yml) for the current build environment.
 
+## Standalone Rust desktop
+
+`rust/native/` implements the desktop app, graph, renderer, audio transport,
+Lua host and editor. The `standalone` feature builds raylib, Lua, the scene
+sandbox, file chooser and audio backends with the system C compiler.
+`dev/native-deps.sh` needs Bash, curl, tar and shasum. Repeat it after a
+`cargo clean`. The reference comparison also needs Zig 0.17.1.
+
+```sh
+dev/native-deps.sh
+cargo test --locked --no-default-features --features standalone
+cargo run --locked --no-default-features --features standalone --bin zigscene-rs -- song.wav
+xvfb-run -a dev/standalone-parity.sh
+```
+
+To build the Windows archive on Ubuntu install `gcc-mingw-w64-x86-64` and `zip`.
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+cargo build --locked --release --no-default-features --features standalone --target x86_64-pc-windows-gnu --bin zigscene-rs
+dev/package-windows.sh target/x86_64-pc-windows-gnu/release/zigscene-rs.exe .tmp/windows-rust
+(cd .tmp/windows-rust && zip -r ../zigscene-rust-windows-x64.zip .)
+```
+
+The standalone check compares 84 final scene texture hashes on one Linux
+display. It uses baseline x86-64 C code generation and rounds synthesized
+samples to f32 after evaluating the sine in f64. Compiler-specific rounding
+in the signal generator or raylib geometry can otherwise change edge pixels.
+This check excludes the editor, physical audio devices and browser. The
+standalone editor is experimental and the browser still uses the Zig host.
+
 ## Engine comparison
 
 Use `cargo run --release` for the Rust desktop entry point on Linux. It calls

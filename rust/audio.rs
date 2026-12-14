@@ -14,13 +14,13 @@ include!(concat!(env!("OUT_DIR"), "/fft.rs"));
 #[derive(Default)]
 pub struct Analysis {
     beats: Beats,
-    previous: f32,
-    idle: f32,
-    rms: f32,
-    peak: f32,
-    clip: f32,
-    bands: [f32; 3],
-    beat: bool,
+    pub(crate) previous: f32,
+    pub(crate) idle: f32,
+    pub(crate) rms: f32,
+    pub(crate) peak: f32,
+    pub(crate) clip: f32,
+    pub(crate) bands: [f32; 3],
+    pub(crate) beat: bool,
 }
 
 #[repr(C)]
@@ -127,14 +127,14 @@ fn transform(data: &mut [[f32; 2]; N], bins: &mut [f32; N / 2]) -> [f32; 3] {
 
 #[repr(C)]
 pub struct Settings {
-    dt: f32,
-    gain: f32,
-    blend: f32,
-    held: bool,
+    pub(crate) dt: f32,
+    pub(crate) gain: f32,
+    pub(crate) blend: f32,
+    pub(crate) held: bool,
 }
 
 impl Analysis {
-    fn update(
+    pub(crate) fn update(
         &mut self,
         blocks: &[Block],
         wave: &mut [f32; N],

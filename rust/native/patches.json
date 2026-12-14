@@ -1,0 +1,86 @@
+[
+  {
+    "nodes": [
+      {"id": 1, "kind": "sig_audio", "x": 60, "y": 60, "params": [1, 1.0, 0.0]},
+      {"id": 2, "kind": "sig_audio", "x": 60, "y": 210, "params": [6, 1.0, 0.0]},
+      {"id": 3, "kind": "vis_marbling", "x": 300, "y": 60, "params": [1.0, 0.75, 0.9, 0.85, 0.35, 0.16, 1.0], "sync_host": true},
+      {"id": 4, "kind": "vis_scene", "x": 300, "y": 220, "params": []},
+      {"id": 5, "kind": "fx_composite", "x": 550, "y": 140, "params": [0.0, 1.0]},
+      {"id": 6, "kind": "fx_chromatic", "x": 790, "y": 140, "params": [0.0015, 0.0], "sync_host": true},
+      {"id": 7, "kind": "output", "x": 1030, "y": 140, "params": []}
+    ],
+    "wires": [
+      {"src": 3, "dst": 5, "slot": 0},
+      {"src": 4, "dst": 5, "slot": 1},
+      {"src": 5, "dst": 6, "slot": 0},
+      {"src": 6, "dst": 7, "slot": 0}
+    ],
+    "param_mods": [
+
+    ]
+  },
+  {
+    "nodes": [
+      {"id": 1, "kind": "sig_audio", "x": 50, "y": 60, "params": [1, 1.0, 0.0]},
+      {"id": 2, "kind": "sig_audio", "x": 50, "y": 210, "params": [6, 1.0, 0.0]},
+      {"id": 3, "kind": "vis_halo", "x": 280, "y": 120, "params": [120.0, 85.0, 0.08, 185.0, 0.6, 0.9]},
+      {"id": 4, "kind": "fx_feedback", "x": 520, "y": 120, "params": [0.89, 1.015, 0.015, 0.9]},
+      {"id": 5, "kind": "fx_glow", "x": 760, "y": 120, "params": [0.2, 1.1, 4.0]},
+      {"id": 6, "kind": "fx_chromatic", "x": 1000, "y": 120, "params": [0.002, 0.0]},
+      {"id": 7, "kind": "output", "x": 1240, "y": 120, "params": []}
+    ],
+    "wires": [
+      {"src": 3, "dst": 4, "slot": 0},
+      {"src": 4, "dst": 5, "slot": 0},
+      {"src": 5, "dst": 6, "slot": 0},
+      {"src": 6, "dst": 7, "slot": 0}
+    ],
+    "param_mods": [
+      {"src": 2, "dst": 4, "param": 1, "amount": 0.22},
+      {"src": 1, "dst": 5, "param": 1, "amount": 0.45},
+      {"src": 1, "dst": 3, "param": 3, "amount": 0.2}
+    ]
+  },
+  {
+    "nodes": [
+      {"id": 1, "kind": "sig_lfo", "x": 50, "y": 60, "params": [0.0, 0.14, 1.0, 0.0]},
+      {"id": 2, "kind": "sig_audio", "x": 50, "y": 210, "params": [1, 1.0, 0.0]},
+      {"id": 3, "kind": "vis_marbling", "x": 290, "y": 120, "params": [1.0, 0.75, 1.15, 0.85, 0.45, 0.16, 1.0]},
+      {"id": 4, "kind": "fx_kaleidoscope", "x": 530, "y": 120, "params": [6.0, 0.0, 1.1]},
+      {"id": 5, "kind": "fx_color_grade", "x": 770, "y": 120, "params": [0.0, 1.35, 1.0, 1.25]},
+      {"id": 6, "kind": "output", "x": 1010, "y": 120, "params": []}
+    ],
+    "wires": [
+      {"src": 3, "dst": 4, "slot": 0},
+      {"src": 4, "dst": 5, "slot": 0},
+      {"src": 5, "dst": 6, "slot": 0}
+    ],
+    "param_mods": [
+      {"src": 1, "dst": 4, "param": 1, "amount": 1.0},
+      {"src": 2, "dst": 5, "param": 0, "amount": 0.35}
+    ]
+  },
+  {
+    "nodes": [
+      {"id": 1, "kind": "sig_audio", "x": 40, "y": 60, "params": [1, 1.0, 0.0]},
+      {"id": 2, "kind": "sig_audio", "x": 40, "y": 220, "params": [6, 1.0, 0.0]},
+      {"id": 3, "kind": "vis_halo", "x": 260, "y": 60, "params": [115.0, 55.0, 0.08, 300.0, 0.8, 0.9]},
+      {"id": 4, "kind": "vis_bubble", "x": 260, "y": 230, "params": [3.2, 2.6, 0.5, 185.0, 120.0]},
+      {"id": 5, "kind": "fx_composite", "x": 500, "y": 140, "params": [1.0, 0.95]},
+      {"id": 6, "kind": "fx_feedback", "x": 730, "y": 140, "params": [0.82, 1.018, 0.0, 0.8]},
+      {"id": 7, "kind": "fx_glow", "x": 960, "y": 140, "params": [0.22, 1.25, 4.5]},
+      {"id": 8, "kind": "output", "x": 1190, "y": 140, "params": []}
+    ],
+    "wires": [
+      {"src": 3, "dst": 5, "slot": 0},
+      {"src": 4, "dst": 5, "slot": 1},
+      {"src": 5, "dst": 6, "slot": 0},
+      {"src": 6, "dst": 7, "slot": 0},
+      {"src": 7, "dst": 8, "slot": 0}
+    ],
+    "param_mods": [
+      {"src": 2, "dst": 7, "param": 1, "amount": 0.4},
+      {"src": 1, "dst": 4, "param": 1, "amount": 0.25}
+    ]
+  }
+]
