@@ -1,6 +1,6 @@
 //! Managed pool of RGBA8 RenderTexture2D targets for TOP graph nodes and
 //! ping-pong Feedback history buffers. Zero GPU leaks across resize, delete, and exit.
-const rl = @import("../raylib.zig");
+const rl = @import("raylib");
 const Graph = @import("Graph.zig").Graph;
 const max_nodes = @import("Graph.zig").max_nodes;
 
@@ -45,13 +45,13 @@ fn findOrAlloc(self: *TexturePool, table: *[max_nodes]Slot, node_id: u16, clear_
     for (table) |*slot| {
         if (slot.rt == null) {
             const rt = rl.LoadRenderTexture(self.width, self.height);
-            if (!rl.rl.IsRenderTextureValid(rt)) {
+            if (!rl.IsRenderTextureValid(rt)) {
                 rl.UnloadRenderTexture(rt);
                 return null;
             }
             if (clear_on_new) {
                 rl.BeginTextureMode(rt);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                rl.ClearBackground(rl.BLANK);
                 rl.EndTextureMode();
             }
             slot.* = .{ .rt = rt, .node_id = node_id };

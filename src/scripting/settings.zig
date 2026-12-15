@@ -39,7 +39,7 @@ fn labeledScalar(name: [:0]const u8, label: [:0]const u8, target: *f32, min: f64
 fn boolean(name: [:0]const u8, target: *bool) Setting {
     return .{ .name = name, .target = .{ .boolean = target } };
 }
-fn hsv(comptime name: [:0]const u8, value: *@import("../ext/vector.zig").Vector3) [3]Setting {
+fn hsv(comptime name: [:0]const u8, value: *@import("raylib").Vector3) [3]Setting {
     return .{ scalar(name ++ ".h", &value.x, 0, 359), scalar(name ++ ".s", &value.y, 0, 1), scalar(name ++ ".v", &value.z, 0, 1) };
 }
 /// One setting per slider a config group declares, named `<prefix>.<variable>`

@@ -5,14 +5,13 @@
 //! parameter/modulation inspector without requiring middle- or right-clicks.
 const std = @import("std");
 const builtin = @import("builtin");
-const R = @import("../raylib.zig");
-const rl = R.rl;
+const rl = @import("raylib");
 const ui = @import("theme.zig");
 const Config = @import("../core/config.zig");
 const G = @import("../graph/Graph.zig");
 const Eval = @import("../graph/Eval.zig");
-const V = R.Vector2;
-const Rect = R.Rectangle;
+const V = rl.Vector2;
+const Rect = rl.Rectangle;
 
 pub const Action = enum { open_layers };
 
@@ -184,7 +183,7 @@ fn fit(view: Rect) void {
 fn port(view: Rect, n: G.Node, slot: ?u8) V {
     return pos(view, n.x + if (slot == null) card_w else 0, n.y + 42 + @as(f32, @floatFromInt(slot orelse 0)) * 26);
 }
-fn wire(a: V, b: V, color: R.Color, thickness: f32) void {
+fn wire(a: V, b: V, color: rl.Color, thickness: f32) void {
     const bend = @max(28, @abs(b.x - a.x) * 0.42);
     const c1 = point(a.x + bend, a.y);
     const c2 = point(b.x - bend, b.y);
@@ -198,10 +197,10 @@ fn fitThumbnail(bounds: Rect, texture_width: f32, texture_height: f32) Rect {
     return ui.rect(bounds.x + (bounds.width - w) / 2, bounds.y + (bounds.height - h) / 2, w, h);
 }
 
-fn tint(n: G.Node) R.Color {
+fn tint(n: G.Node) rl.Color {
     return familyColor(n.kind.family());
 }
-fn familyColor(family: G.Family) R.Color {
+fn familyColor(family: G.Family) rl.Color {
     return switch (family) {
         .signal => ui.accent,
         .visual => .{ .r = 132, .g = 176, .b = 252, .a = 255 },
@@ -602,7 +601,7 @@ fn detachSyncHost(n: *G.Node) void {
     n.sync_host = false;
 }
 
-fn drawSliderBar(track: Rect, ratio: f32, live_ratio: ?f32, accent: R.Color, is_hue: bool, hovered: bool, active: bool) void {
+fn drawSliderBar(track: Rect, ratio: f32, live_ratio: ?f32, accent: rl.Color, is_hue: bool, hovered: bool, active: bool) void {
     const cy = track.y + track.height * 0.5;
     if (is_hue) {
         for (0..6) |seg| {
@@ -1163,7 +1162,7 @@ pub fn draw(bounds: Rect, eval: *const Eval, enabled: bool) ?Action {
             ui.fill(preview, ui.background);
             rl.BeginBlendMode(rl.BLEND_ALPHA_PREMULTIPLY);
             defer rl.EndBlendMode();
-            rl.DrawTexturePro(tex, ui.rect(0, 0, tw, -th), fitThumbnail(preview, tw, th), .{}, 0, R.WHITE);
+            rl.DrawTexturePro(tex, ui.rect(0, 0, tw, -th), fitThumbnail(preview, tw, th), .{}, 0, rl.WHITE);
         } else if (n.kind.family() == .signal) {
             ui.fill(preview, ui.background);
             const state = eval.findState(n.id) orelse continue;

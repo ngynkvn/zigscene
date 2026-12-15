@@ -1,6 +1,6 @@
 //! Transient drawing emphasis. Never changes scene visibility or saved colors.
 const std = @import("std");
-const rl = @import("../raylib.zig");
+const rl = @import("raylib");
 const Config = @import("../core/config.zig");
 const Scene = Config.Scene;
 const Highlight = @This();

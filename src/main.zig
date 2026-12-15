@@ -68,7 +68,6 @@ test "capture selection survives device reorder and detects removal" {
 }
 
 test "root" {
-    _ = @import("ext/vector.zig");
     _ = @import("ext/color.zig");
     _ = @import("editor/State.zig");
     _ = @import("editor/Presets.zig");

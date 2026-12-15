@@ -1,7 +1,7 @@
 //! Everything a built-in layer may read while updating or drawing one frame.
 //! Layers take this instead of reaching into audio, input or window globals,
 //! so a layer can be driven by any source and exercised without a device.
-const rl = @import("../raylib.zig");
+const rl = @import("raylib");
 const Highlight = @import("Highlight.zig");
 const Viewport = @import("Viewport.zig");
 const Frame = @This();

@@ -1,10 +1,8 @@
 const Frame = @import("../Frame.zig");
 const std = @import("std");
 
-const hsv = @import("../../ext/color.zig").Color.hsv.vec3;
-const cnv = @import("../../ext/convert.zig");
-const ffi = cnv.ffi;
-const rl = @import("../../raylib.zig");
+const hsv = @import("../../ext/color.zig").hsv;
+const rl = @import("raylib");
 
 comptime {
     @setFloatMode(.optimized);
@@ -12,7 +10,6 @@ comptime {
 
 pub const Bubble = struct {
     const Config = @import("../../core/config.zig").Visualizer.Bubble;
-    const Vector3 = @import("../../ext/vector.zig").Vector3;
 
     pub const Params = struct {
         ring_radius: f32 = 3.25,
@@ -21,8 +18,8 @@ pub const Bubble = struct {
         effect: f32 = 0.5,
         color_scale: f32 = 45,
         bubble_color_scale: f32 = 40,
-        color1: Vector3 = .{ .x = 195, .y = 0.5, .z = 1 },
-        color2: Vector3 = .{ .x = 117, .y = 1, .z = 1 },
+        color1: rl.Vector3 = .{ .x = 195, .y = 0.5, .z = 1 },
+        color2: rl.Vector3 = .{ .x = 117, .y = 1, .z = 1 },
 
         pub fn fromConfig() Params {
             return .{
@@ -63,7 +60,7 @@ pub const Bubble = struct {
             rl.rlPushMatrix();
             rl.rlRotatef(t * 32, 1, 1, 1);
             color1.x += energy * bubble_color_scale + pulse * 20;
-            rl.DrawSphereWires(.{}, r_sphere + energy * effect + pulse * 0.3, 10, 10, focus.tint(.bubble, hsv(color1).into()));
+            rl.DrawSphereWires(.{}, r_sphere + energy * effect + pulse * 0.3, 10, 10, focus.tint(.bubble, hsv(color1)));
             rl.rlPopMatrix();
         }
         rl.rlPushMatrix();
@@ -77,7 +74,7 @@ pub const Bubble = struct {
                 (effect * energy) +
                 (v * effect) + pulse * 0.25;
 
-            const angle_rad = ffi(f32, i) * tsteps;
+            const angle_rad = @as(f32, @floatFromInt(i)) * tsteps;
             const x = @cos(angle_rad) * r;
             const y = @sin(angle_rad) * r;
 
@@ -87,7 +84,7 @@ pub const Bubble = struct {
 
             var col = color2;
             col.x += energy * color_scale + v * 30 + pulse * 20;
-            rl.DrawCubeWires(.{}, 0.05, height_ring + v * effect + energy * 0.2 + pulse * 0.15, 0.05, focus.tint(.bubble, hsv(col).into()));
+            rl.DrawCubeWires(.{}, 0.05, height_ring + v * effect + energy * 0.2 + pulse * 0.15, 0.05, focus.tint(.bubble, hsv(col)));
             rl.rlPopMatrix();
         }
         rl.rlPopMatrix();

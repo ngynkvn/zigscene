@@ -73,10 +73,6 @@ pub const Matrix = struct {
         return self.routes[0..self.len];
     }
 
-    pub fn constSlice(self: *const Matrix) []const Route {
-        return self.routes[0..self.len];
-    }
-
     pub fn isModifiableTarget(target_index: usize) bool {
         if (target_index >= settings.entries.len) return false;
         const entry = settings.entries[target_index];
@@ -102,53 +98,31 @@ pub const Matrix = struct {
         return null;
     }
 
-    pub fn countForTarget(self: *const Matrix, target_index: usize) usize {
-        var count: usize = 0;
-        for (self.routes[0..self.len]) |route| {
-            if (route.target == target_index and route.enabled) count += 1;
-        }
-        return count;
-    }
-
-    /// Adds a route or updates the existing route matching (channel, target).
-    pub fn addOrUpdate(self: *Matrix, channel: Signals.Channel, target_index: usize, amount: f32, invert: bool) ?usize {
-        if (!isModifiableTarget(target_index)) return null;
-        if (self.findExact(channel, target_index)) |idx| {
-            self.routes[idx].amount = Route.clampedAmount(amount);
-            self.routes[idx].invert = invert;
-            self.routes[idx].enabled = true;
-            return idx;
-        }
-        if (self.len >= max_routes) return null;
-        self.routes[self.len] = .{
+    /// Always prefer an exact pair, even if a different channel is primary.
+    fn put(self: *Matrix, channel: Signals.Channel, target: usize, amount: f32, invert: bool, mode: enum { add, replace_primary }) ?usize {
+        if (!isModifiableTarget(target)) return null;
+        var index = self.findExact(channel, target);
+        if (index == null and mode == .replace_primary) index = self.findByTarget(target);
+        const i = index orelse blk: {
+            if (self.len >= max_routes) return null;
+            self.len += 1;
+            break :blk self.len - 1;
+        };
+        self.routes[i] = .{
             .channel = channel,
-            .target = @intCast(target_index),
+            .target = @intCast(target),
             .amount = Route.clampedAmount(amount),
             .invert = invert,
-            .enabled = true,
         };
-        const idx = self.len;
-        self.len += 1;
-        return idx;
+        return i;
     }
 
-    /// Sets the primary route for a target without ever creating duplicate (channel, target) pairs.
+    pub fn addOrUpdate(self: *Matrix, channel: Signals.Channel, target_index: usize, amount: f32, invert: bool) ?usize {
+        return self.put(channel, target_index, amount, invert, .add);
+    }
+
     pub fn setTargetRoute(self: *Matrix, target_index: usize, channel: Signals.Channel, amount: f32, invert: bool) ?usize {
-        if (!isModifiableTarget(target_index)) return null;
-        if (self.findExact(channel, target_index)) |idx| {
-            self.routes[idx].amount = Route.clampedAmount(amount);
-            self.routes[idx].invert = invert;
-            self.routes[idx].enabled = true;
-            return idx;
-        }
-        if (self.findByTarget(target_index)) |idx| {
-            self.routes[idx].channel = channel;
-            self.routes[idx].amount = Route.clampedAmount(amount);
-            self.routes[idx].invert = invert;
-            self.routes[idx].enabled = true;
-            return idx;
-        }
-        return self.addOrUpdate(channel, target_index, amount, invert);
+        return self.put(channel, target_index, amount, invert, .replace_primary);
     }
 
     pub fn removeAt(self: *Matrix, index: usize) void {
@@ -354,4 +328,18 @@ test "modulation invert flips signal polarity and snapshot round-trips cleanly" 
     var bus2: Signals.Bus = .{};
     mat2.applySnapshot(&bus2, &snap);
     try std.testing.expect(snap.eql(mat2.snapshot(&bus2)));
+}
+
+test "primary route changes reuse exact disabled pairs before replacing another channel" {
+    const target = settings.find("shader.chroma_factor").?;
+    var mat: Matrix = .{};
+    _ = mat.addOrUpdate(.bass, target, 0.2, false);
+    _ = mat.addOrUpdate(.pulse, target, 0.3, false);
+    mat.routes[1].enabled = false;
+    try std.testing.expectEqual(@as(?usize, 1), mat.setTargetRoute(target, .pulse, 2, true));
+    try std.testing.expect(mat.routes[1].enabled and mat.routes[1].invert);
+    try std.testing.expectEqual(@as(f32, 1), mat.routes[1].amount);
+    try std.testing.expectEqual(@as(?usize, 0), mat.setTargetRoute(target, .high, 0.5, false));
+    try std.testing.expectEqual(Signals.Channel.high, mat.routes[0].channel);
+    try std.testing.expectEqual(@as(usize, 2), mat.len);
 }

@@ -451,18 +451,6 @@ pub fn disclosure(bounds: rl.Rectangle, value: [:0]const u8, open: bool, enabled
     return activate(bounds, value, enabled);
 }
 
-/// A closed select field: current value on the left, a chevron on the right.
-pub fn dropdown(bounds: rl.Rectangle, value: [:0]const u8, open: bool, enabled: bool) bool {
-    const over = enabled and hovered(bounds);
-    framed(bounds, 4, field, if (open) accent else if (over) muted else border);
-    var buffer: [256]u8 = undefined;
-    label(fitted(value, 13, bounds.width - 36, &buffer), bounds.x + 10, bounds.y + (bounds.height - 13) / 2, 13, if (enabled) text else faint);
-    icon(.chevron_down, .{ .x = bounds.x + bounds.width - 14, .y = bounds.y + bounds.height / 2 }, if (over or open) text else muted);
-    if (over) requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
-    tooltip(bounds, value);
-    return activate(bounds, value, enabled);
-}
-
 /// Draw and hit-test in the same logical coordinates. Scene rendering stays in
 /// window coordinates; UI scaling never changes the camera or audio visuals.
 pub fn width() f32 {

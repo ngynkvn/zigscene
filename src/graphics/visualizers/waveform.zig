@@ -1,10 +1,8 @@
 const Frame = @import("../Frame.zig");
 const Highlight = @import("../Highlight.zig");
 const std = @import("std");
-const hsv = @import("../../ext/color.zig").Color.hsv.vec3;
-const cnv = @import("../../ext/convert.zig");
-const ffi = cnv.ffi;
-const rl = @import("../../raylib.zig");
+const hsv = @import("../../ext/color.zig").hsv;
+const rl = @import("raylib");
 
 comptime {
     @setFloatMode(.optimized);
@@ -12,11 +10,10 @@ comptime {
 
 pub const WaveFormLine = struct {
     const Config = @import("../../core/config.zig").Visualizer.WaveFormLine;
-    const Vector3 = @import("../../ext/vector.zig").Vector3;
     pub const Params = struct {
         amplitude: f32 = 60,
-        color1: Vector3 = .{ .x = 0, .y = 0, .z = 0.96 },
-        color2: Vector3 = .{ .x = 100, .y = 1, .z = 0.90 },
+        color1: rl.Vector3 = .{ .x = 0, .y = 0, .z = 0.96 },
+        color2: rl.Vector3 = .{ .x = 100, .y = 1, .z = 0.90 },
 
         pub fn fromConfig() Params {
             return .{
@@ -34,8 +31,8 @@ pub const WaveFormLine = struct {
 
         pub fn init(focus: Highlight, params: Params) Style {
             return .{
-                .primary = focus.tint(.wave_lines, hsv(params.color1).into()),
-                .secondary = focus.tint(.wave_lines, hsv(params.color2).into()),
+                .primary = focus.tint(.wave_lines, hsv(params.color1)),
+                .secondary = focus.tint(.wave_lines, hsv(params.color2)),
                 .emphasized = focus.selected(.wave_lines),
             };
         }
@@ -50,7 +47,7 @@ pub const WaveFormLine = struct {
         const count = frame.samples.len;
         if (count == 0) return;
         const style = Style.init(frame.focus, params);
-        const spacing = frame.viewport.width() / ffi(f32, count);
+        const spacing = frame.viewport.width() / @as(f32, @floatFromInt(count));
         for (frame.samples, 0..) |value, i| plot(frame.center.y - 80, spacing, i, value, params.amplitude, style);
         if (frame.spectrum.len == 0) return;
         // The lower line spans the whole transform: a real signal's upper
@@ -63,7 +60,7 @@ pub const WaveFormLine = struct {
     }
 
     fn plot(baseline: f32, spacing: f32, i: usize, v: f32, amplitude: f32, style: Style) void {
-        const px = ffi(f32, i) * spacing;
+        const px = @as(f32, @floatFromInt(i)) * spacing;
         const py = baseline - std.math.clamp(v * amplitude, -250, 250);
         // zig fmt: off
         rl.DrawRectangleRec(.{ .x = px, .y = py,      .width = spacing, .height = if (style.emphasized) 3 else 1 }, style.primary);
@@ -74,7 +71,6 @@ pub const WaveFormLine = struct {
 
 pub const WaveFormBar = struct {
     const Config = @import("../../core/config.zig");
-    const Vector3 = @import("../../ext/vector.zig").Vector3;
     const N = Config.Audio.buffer_size;
     const WaveConfig = Config.Visualizer.WaveFormBar;
 
@@ -82,9 +78,9 @@ pub const WaveFormBar = struct {
         amplitude: f32 = 50,
         base_h: f32 = 20,
         trail_decay: f32 = 0.6,
-        color1: Vector3 = .{ .x = 250, .y = 1, .z = 0.94 },
-        color2: Vector3 = .{ .x = 270, .y = 1, .z = 0.9 },
-        trail_color: Vector3 = .{ .x = 210, .y = 1, .z = 0.473 },
+        color1: rl.Vector3 = .{ .x = 250, .y = 1, .z = 0.94 },
+        color2: rl.Vector3 = .{ .x = 270, .y = 1, .z = 0.9 },
+        trail_color: rl.Vector3 = .{ .x = 210, .y = 1, .z = 0.473 },
 
         pub fn fromConfig() Params {
             return .{
@@ -108,9 +104,9 @@ pub const WaveFormBar = struct {
 
         pub fn init(focus: Highlight, params: Params) Style {
             return .{
-                .primary = focus.tint(.wave_bars, hsv(params.color1).into()),
-                .secondary = focus.tint(.wave_bars, hsv(params.color2).into()),
-                .trail = focus.tint(.wave_bars, hsv(params.trail_color).into()),
+                .primary = focus.tint(.wave_bars, hsv(params.color1)),
+                .secondary = focus.tint(.wave_bars, hsv(params.color2)),
+                .trail = focus.tint(.wave_bars, hsv(params.trail_color)),
             };
         }
     };
@@ -132,11 +128,11 @@ pub const WaveFormBar = struct {
         const count = @min(frame.samples.len, self.maxes.len);
         if (count == 0) return;
         const style = Style.init(frame.focus, params);
-        const spacing = frame.viewport.width() / ffi(f32, count);
+        const spacing = frame.viewport.width() / @as(f32, @floatFromInt(count));
         const base = params.base_h;
         const floor = frame.floor();
         for (frame.samples[0..count], self.maxes[0..count], 0..) |value, *max, i| {
-            const px = ffi(f32, i) * spacing;
+            const px = @as(f32, @floatFromInt(i)) * spacing;
             const y = std.math.clamp(@abs(value) * params.amplitude, 0, 350);
             max.* = @max(y + base, max.*);
             rl.DrawRectangleRec(.{

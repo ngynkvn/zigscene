@@ -85,14 +85,19 @@ fn build_native() {
         ray.join("raylib.h").exists() && lua.join("lua.h").exists(),
         "Run dev/native-deps.sh before building zigscene-rs"
     );
-    for dir in [
-        ray.as_path(),
-        lua.as_path(),
-        std::path::Path::new("src/audio"),
-        std::path::Path::new("src/scripting"),
-        std::path::Path::new("deps/tinyfiledialogs"),
-    ] {
-        println!("cargo:rerun-if-changed={}", dir.display());
+    // Zig tests, editor code and example scenes do not affect the C libraries.
+    // Watch the sources we compile plus their headers and vendored dependencies.
+    const AUDIO: [&str; 2] = ["src/audio/capture.c", "src/audio/preview_decoder.c"];
+    const SCENE: &str = "src/scripting/lua_scene.c";
+    for path in [ray.as_path(), lua.as_path()] {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    for path in
+        AUDIO
+            .into_iter()
+            .chain([SCENE, "src/scripting/lua_scene.h", "deps/tinyfiledialogs"])
+    {
+        println!("cargo:rerun-if-changed={path}");
     }
     let mut c = cc::Build::new();
     c.warnings(false)
@@ -136,12 +141,9 @@ fn build_native() {
         .warnings(false)
         .opt_level(2)
         .include(ray.join("external"))
-        .files(["src/audio/capture.c", "src/audio/preview_decoder.c"])
+        .files(AUDIO)
         .compile("audio_io");
-    c.files([
-        "src/scripting/lua_scene.c",
-        "deps/tinyfiledialogs/tinyfiledialogs.c",
-    ])
-    .compile("zigscene_platform");
+    c.files([SCENE, "deps/tinyfiledialogs/tinyfiledialogs.c"])
+        .compile("zigscene_platform");
     link_platform();
 }

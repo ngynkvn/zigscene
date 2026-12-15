@@ -2,7 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const native = builtin.os.tag != .emscripten;
 
-const rl = @import("../raylib.zig");
+const rl = @import("raylib");
 const processor = @import("processor.zig");
 const WaveformPreview = @import("WaveformPreview.zig");
 const allocator = @import("../core/memory.zig").allocator;
@@ -474,29 +474,16 @@ test "native refill worker survives render stalls and serializes controls" {
 
 test "seeking after playback resets the buffer cursor and preserves pause" {
     if (!native) return;
-    rl.rl.SetTraceLogLevel(rl.rl.LOG_NONE);
-    defer rl.rl.SetTraceLogLevel(rl.rl.LOG_INFO);
+    rl.SetTraceLogLevel(rl.LOG_NONE);
+    defer rl.SetTraceLogLevel(rl.LOG_INFO);
     rl.InitAudioDevice();
     defer rl.CloseAudioDevice();
-    if (!rl.rl.IsAudioDeviceReady()) return error.SkipZigTest;
+    if (!rl.IsAudioDeviceReady()) return error.SkipZigTest;
     rl.SetMasterVolume(0);
     // A silent ten-second WAV exercises the real decoder and audio clock.
-    const wav = try std.testing.allocator.alloc(u8, 44 + 80000 * 2);
+    const wav = try @import("test_wav.zig").pcm16(80000, 1, 8000);
     defer std.testing.allocator.free(wav);
-    @memset(wav, 0);
-    @memcpy(wav[0..4], "RIFF");
-    std.mem.writeInt(u32, wav[4..8], @intCast(wav.len - 8), .little);
-    @memcpy(wav[8..16], "WAVEfmt ");
-    std.mem.writeInt(u32, wav[16..20], 16, .little);
-    std.mem.writeInt(u16, wav[20..22], 1, .little);
-    std.mem.writeInt(u16, wav[22..24], 1, .little);
-    std.mem.writeInt(u32, wav[24..28], 8000, .little);
-    std.mem.writeInt(u32, wav[28..32], 16000, .little);
-    std.mem.writeInt(u16, wav[32..34], 2, .little);
-    std.mem.writeInt(u16, wav[34..36], 16, .little);
-    @memcpy(wav[36..40], "data");
-    std.mem.writeInt(u32, wav[40..44], @intCast(wav.len - 44), .little);
-    music = rl.rl.LoadMusicStreamFromMemory(".wav", wav.ptr, @intCast(wav.len));
+    music = rl.LoadMusicStreamFromMemory(".wav", wav.ptr, @intCast(wav.len));
     defer shutdown();
     try std.testing.expect(hasFile());
     play();
@@ -557,28 +544,17 @@ fn expectMatchingPreviews(expected: *const WaveformPreview, actual: *const Wavef
 test "streaming WAV preview matches raylib decoding and handles missing files" {
     if (!native) return;
     // raylib logs to stdout, which Zig uses for its test-runner protocol.
-    rl.rl.SetTraceLogLevel(rl.rl.LOG_NONE);
-    defer rl.rl.SetTraceLogLevel(rl.rl.LOG_INFO);
+    rl.SetTraceLogLevel(rl.LOG_NONE);
+    defer rl.SetTraceLogLevel(rl.LOG_INFO);
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const path = try std.fmt.allocPrintSentinel(std.testing.allocator, ".zig-cache/tmp/{s}/preview.wav", .{tmp.sub_path}, 0);
     defer std.testing.allocator.free(path);
     const frames = 9007;
-    var wav: [44 + frames * 4]u8 = undefined;
-    @memcpy(wav[0..4], "RIFF");
-    std.mem.writeInt(u32, wav[4..8], wav.len - 8, .little);
-    @memcpy(wav[8..16], "WAVEfmt ");
-    std.mem.writeInt(u32, wav[16..20], 16, .little);
-    std.mem.writeInt(u16, wav[20..22], 1, .little);
-    std.mem.writeInt(u16, wav[22..24], 2, .little);
-    std.mem.writeInt(u32, wav[24..28], 44100, .little);
-    std.mem.writeInt(u32, wav[28..32], 44100 * 4, .little);
-    std.mem.writeInt(u16, wav[32..34], 4, .little);
-    std.mem.writeInt(u16, wav[34..36], 16, .little);
-    @memcpy(wav[36..40], "data");
-    std.mem.writeInt(u32, wav[40..44], wav.len - 44, .little);
+    const wav = try @import("test_wav.zig").pcm16(frames, 2, 44100);
+    defer std.testing.allocator.free(wav);
     for (0..frames * 2) |i| std.mem.writeInt(i16, wav[44 + i * 2 ..][0..2], @intCast(@as(i32, @intCast(i % 1000)) * 60 - 30000), .little);
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "preview.wav", .data = &wav });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "preview.wav", .data = wav });
     var actual: WaveformPreview = .{};
     var expected: WaveformPreview = .{};
     buildWaveform(path, &actual);
@@ -599,8 +575,8 @@ test "streaming FLAC preview matches whole-file decoding across chunks" {
     try std.testing.expectEqual(@as(?PreviewFormat, .flac), PreviewFormat.fromPath("preview.flac"));
     try std.testing.expectEqual(@as(?PreviewFormat, .flac), PreviewFormat.fromPath("preview.FLAC"));
 
-    rl.rl.SetTraceLogLevel(rl.rl.LOG_NONE);
-    defer rl.rl.SetTraceLogLevel(rl.rl.LOG_INFO);
+    rl.SetTraceLogLevel(rl.LOG_NONE);
+    defer rl.SetTraceLogLevel(rl.LOG_INFO);
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const mixed_case = try std.fmt.allocPrintSentinel(std.testing.allocator, ".zig-cache/tmp/{s}/preview.FlAc", .{tmp.sub_path}, 0);

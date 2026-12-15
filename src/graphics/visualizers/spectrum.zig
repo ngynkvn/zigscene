@@ -1,6 +1,6 @@
 const Frame = @import("../Frame.zig");
 const std = @import("std");
-const rl = @import("../../raylib.zig");
+const rl = @import("raylib");
 const Config = @import("../../core/config.zig").Visualizer.Spectrum;
 
 comptime {
@@ -9,8 +9,8 @@ comptime {
 
 pub const FFTSpectrum = struct {
     pub const Params = struct {
-        color1: @import("../../ext/vector.zig").Vector3 = .{ .x = 185, .y = 0.35, .z = 0.85 },
-        color2: @import("../../ext/vector.zig").Vector3 = .{ .x = 210, .y = 0.55, .z = 0.4 },
+        color1: rl.Vector3 = .{ .x = 185, .y = 0.35, .z = 0.85 },
+        color2: rl.Vector3 = .{ .x = 210, .y = 0.55, .z = 0.4 },
         gain: f32 = 3.0,
         height: f32 = 90,
 
@@ -41,9 +41,9 @@ pub const FFTSpectrum = struct {
         const focus = frame.focus;
         const columns: usize = @intFromFloat(@max(1, width / column_spacing));
         const bar_width = @max(1, width / @as(f32, @floatFromInt(columns)) - 1);
-        const hsv = @import("../../ext/color.zig").Color.hsv.vec3;
-        const tips = focus.tint(.spectrum, hsv(params.color1).into());
-        const body = focus.tint(.spectrum, hsv(params.color2).into());
+        const hsv = @import("../../ext/color.zig").hsv;
+        const tips = focus.tint(.spectrum, hsv(params.color1));
+        const body = focus.tint(.spectrum, hsv(params.color2));
         for (0..columns) |column| {
             const x = @as(f32, @floatFromInt(column)) * width / @as(f32, @floatFromInt(columns));
             const raw = @sqrt(@max(0, columnMagnitude(bins, column, columns))) * params.gain;

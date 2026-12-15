@@ -25,9 +25,9 @@ These support substantial improvements without replacing the renderer or audio a
 
 Source locations: [session transitions](../src/audio/Session.zig),
 [stream loading and preview jobs](../src/audio/playback.zig),
-[vector helpers](../src/ext/vector.zig).
+[color conversion](../src/ext/color.zig).
 These findings were addressed with candidate-first audio loading, cooperative
-preview cancellation between decoder chunks, and corrected vector comparisons.
+preview cancellation between decoder chunks, and corrected vector comparisons. The editor now uses raylib vectors directly, so the local equality helpers have been retired.
 Regression tests cover failed replacement loads, worker cancellation, and equality.
 Decoder open/fallback library calls themselves cannot be interrupted mid-call.
 

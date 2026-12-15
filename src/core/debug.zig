@@ -4,7 +4,7 @@ const processor = @import("../audio/processor.zig");
 const config = @import("config.zig");
 const gui = @import("../gui.zig");
 const ui = @import("../gui/theme.zig");
-const rl = @import("../raylib.zig");
+const rl = @import("raylib");
 
 const panel_width: f32 = 280;
 const panel_height: f32 = 186;
@@ -86,7 +86,7 @@ pub fn pointerOverUi() bool {
 }
 
 pub fn frame() void {
-    if (!ui.commandDown() and rl.isKeyPressed(.D)) visible = !visible;
+    if (!ui.commandDown() and rl.IsKeyPressed(rl.KEY_D)) visible = !visible;
 }
 
 pub fn render() void {

@@ -66,6 +66,37 @@ impl Kind {
         }
     }
 }
+/// Resolve wire endpoints once for signal evaluation, preview selection and drawing.
+/// Indices are valid only for the graph snapshot that produced this plan.
+pub struct Plan {
+    order: [usize; 32],
+    pub inputs: [[Option<usize>; 2]; 32],
+}
+
+impl Plan {
+    pub fn order(&self, g: &Graph) -> &[usize] {
+        &self.order[..g.nodes.len()]
+    }
+
+    pub fn needed(&self, g: &Graph, previews: bool) -> [bool; 32] {
+        if previews {
+            return [true; 32];
+        }
+        let mut needed = [false; 32];
+        for &i in self.order(g).iter().rev() {
+            let n = &g.nodes[i];
+            needed[i] |= n.kind == Output || g.display_node == Some(n.id);
+            if needed[i] {
+                let count = if n.bypass { 1 } else { n.kind.inputs() };
+                for &src in self.inputs[i][..count].iter().flatten() {
+                    needed[src] = true;
+                }
+            }
+        }
+        needed
+    }
+}
+
 impl Graph {
     pub fn patch(i: usize) -> Self {
         static DATA: std::sync::LazyLock<[Graph; 4]> = std::sync::LazyLock::new(|| {
@@ -121,25 +152,46 @@ impl Graph {
             self.display_node = None;
         }
     }
-    pub fn order(&self) -> Option<[usize; 32]> {
+    pub fn plan(&self) -> Option<Plan> {
         if self.nodes.len() > 32 || self.wires.len() > 64 || self.param_mods.len() > 32 {
             return None;
         }
         let mut edges = [0u32; 32];
-        let mut order = [0; 32];
+        let mut plan = Plan {
+            order: [0; 32],
+            inputs: [[None; 2]; 32],
+        };
         let idx = |id| self.nodes.iter().position(|n| n.id == id);
-        for (s, d) in self
-            .wires
-            .iter()
-            .map(|w| (w.src, w.dst))
-            .chain(self.param_mods.iter().map(|m| (m.src, m.dst)))
-        {
-            edges[idx(s)?] |= 1 << idx(d)?;
+        for wire in &self.wires {
+            let src = idx(wire.src)?;
+            let dst = idx(wire.dst)?;
+            let a = self.nodes[src].kind;
+            let b = self.nodes[dst].kind;
+            if a == Output
+                || a.signal() != b.signal()
+                || wire.slot >= b.inputs()
+                || plan.inputs[dst][wire.slot].is_some()
+            {
+                return None;
+            }
+            plan.inputs[dst][wire.slot] = Some(src);
+            edges[src] |= 1 << dst;
         }
-        (zs_order(&edges, self.nodes.len(), &mut order) == self.nodes.len()).then_some(order)
+        for m in &self.param_mods {
+            let src = idx(m.src)?;
+            let dst = idx(m.dst)?;
+            if !self.nodes[src].kind.signal()
+                || m.param >= self.nodes[dst].params.len()
+                || !(-1.0..=1.0).contains(&m.amount)
+            {
+                return None;
+            }
+            edges[src] |= 1 << dst;
+        }
+        (zs_order(&edges, self.nodes.len(), &mut plan.order) == self.nodes.len()).then_some(plan)
     }
     pub fn valid(&self) -> bool {
-        self.order().is_some()
+        self.plan().is_some()
             && self.nodes.iter().enumerate().all(|(i, n)| {
                 n.id > 0
                     && n.x.is_finite()
@@ -152,21 +204,6 @@ impl Graph {
                     && !self.nodes[..i]
                         .iter()
                         .any(|p| p.id == n.id || p.kind == Output && n.kind == Output)
-            })
-            && self.wires.iter().enumerate().all(|(i, w)| {
-                let a = self.get(w.src).unwrap().kind;
-                let b = self.get(w.dst).unwrap().kind;
-                a != Output
-                    && a.signal() == b.signal()
-                    && w.slot < b.inputs()
-                    && !self.wires[..i]
-                        .iter()
-                        .any(|p| p.dst == w.dst && p.slot == w.slot)
-            })
-            && self.param_mods.iter().all(|m| {
-                self.get(m.src).unwrap().kind.signal()
-                    && m.param < self.get(m.dst).unwrap().params.len()
-                    && m.amount.abs() <= 1.
             })
             && self
                 .display_node
@@ -219,7 +256,7 @@ impl Signals {
         }
         p
     }
-    pub fn update(&mut self, g: &Graph, order: &[usize], channels: &[f32; 11], dt: f32) {
+    pub fn update(&mut self, g: &Graph, plan: &Plan, channels: &[f32; 11], dt: f32) {
         let dt = dt.clamp(0., 0.1);
         self.clock += f64::from(dt) * 30.;
         let steps = self.clock as usize;
@@ -229,7 +266,7 @@ impl Signals {
             .retain(|id, _| g.get(*id).is_some_and(|n| n.kind == SigLfo));
         self.history
             .retain(|id, _| g.get(*id).is_some_and(|n| n.kind.signal()));
-        for &i in order {
+        for &i in plan.order(g) {
             let n = &g.nodes[i];
             if !n.kind.signal() {
                 continue;
@@ -253,8 +290,8 @@ impl Signals {
                         v * p[2]
                     }
                     _ => {
-                        let a = self.value(g.source(n.id, 0).unwrap_or(0));
-                        let b = self.value(g.source(n.id, 1).unwrap_or(0));
+                        let [a, b] =
+                            plan.inputs[i].map(|src| src.map_or(0., |j| self.value(g.nodes[j].id)));
                         let raw = match op {
                             0 => a + b,
                             1 => a * b,
@@ -288,6 +325,41 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn plan_tracks_both_inputs_bypass_display_and_previews() {
+        let mut g = Graph::default();
+        let out = g.add(Output, 0., 0.).unwrap();
+        let mix = g.add(FxComposite, 0., 0.).unwrap();
+        let a = g.add(VisHalo, 0., 0.).unwrap();
+        let b = g.add(VisBubble, 0., 0.).unwrap();
+        g.add(VisScene, 0., 0.).unwrap();
+        assert!(g.connect(a, mix, 0));
+        assert!(g.connect(b, mix, 1));
+        assert!(g.connect(mix, out, 0));
+        let needed = |g: &Graph| g.plan().unwrap().needed(g, false);
+        assert_eq!(needed(&g)[..5], [true, true, true, true, false]);
+        g.edit(mix).unwrap().bypass = true;
+        assert_eq!(needed(&g)[..5], [true, true, true, false, false]);
+        g.display_node = Some(b);
+        assert_eq!(needed(&g)[..5], [true, true, true, true, false]);
+        assert!(g.plan().unwrap().needed(&g, true)[..5].iter().all(|v| *v));
+    }
+
+    #[test]
+    fn plan_rejects_missing_or_duplicate_input_slots() {
+        let mut g = Graph::default();
+        let src = g.add(VisScene, 0., 0.).unwrap();
+        let dst = g.add(Output, 0., 0.).unwrap();
+        assert!(g.connect(src, dst, 0));
+        g.wires.push(g.wires[0].clone());
+        assert!(!g.valid());
+        g.wires[1].slot = usize::MAX;
+        assert!(!g.valid());
+        g.wires.pop();
+        g.wires[0].src = u16::MAX;
+        assert!(!g.valid());
+    }
+
     #[test]
     fn atomic_connections() {
         let mut g = Graph::patch(0);

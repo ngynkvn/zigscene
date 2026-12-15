@@ -57,13 +57,19 @@ impl Drop for Program {
 pub(super) struct Buffer(pub(super) Target);
 impl Buffer {
     pub(super) fn new(V(w, h): V) -> Self {
+        Self(unsafe { LoadRenderTexture(w as i32, h as i32) })
+    }
+
+    // Only feedback is sampled before its first draw. All other targets
+    // are cleared by the pass that writes them.
+    fn history(size: V) -> Self {
+        let buffer = Self::new(size);
         unsafe {
-            let rt = LoadRenderTexture(w as i32, h as i32);
-            BeginTextureMode(rt);
+            BeginTextureMode(buffer.0);
             ClearBackground(BLANK);
             EndTextureMode();
-            Self(rt)
         }
+        buffer
     }
 }
 impl Drop for Buffer {
@@ -157,49 +163,25 @@ impl Renderer {
         self.passes
             .retain(|id, p| g.get(*id).is_some_and(|n| n.kind == p.kind));
         self.textures.clear();
-        let order = g.order()?;
-        let order = &order[..g.nodes.len()];
-        self.signals.update(g, order, &f.e.channels, f.dt);
-        if script.builtin() {
+        let plan = g.plan()?;
+        self.signals.update(g, &plan, &f.e.channels, f.dt);
+        let builtin = script.builtin();
+        if builtin {
             self.builtins.advance(f)
         }
-        let mut needed = [previews; 32];
-        for &i in order.iter().rev() {
-            let n = &g.nodes[i];
-            if n.kind == Output || g.display_node == Some(n.id) {
-                needed[i] = true
-            }
-            if !needed[i] {
-                continue;
-            }
-            for wire in g
-                .wires
-                .iter()
-                .filter(|w| w.dst == n.id && (!n.bypass || w.slot == 0))
-            {
-                if let Some(j) = g.nodes.iter().position(|src| src.id == wire.src) {
-                    needed[j] = true;
-                }
-            }
-        }
-        for &i in order {
+        let needed = plan.needed(g, previews);
+        for &i in plan.order(g) {
             let n = &g.nodes[i];
             let k = n.kind;
             let id = n.id;
             if !needed[i] || k.signal() {
                 continue;
             }
-            let input = |slot| {
-                g.source(id, slot)
-                    .and_then(|key| self.textures.get(&key).copied())
-            };
-            let (a, b) = (input(0), input(1));
+            let [a, b] = plan.inputs[i]
+                .map(|src| src.and_then(|j| self.textures.get(&g.nodes[j].id).copied()));
             let mut p = self.signals.params(g, n);
             let v = f.v;
-            if k == VisMarbling
-                && n.sync_host
-                && (pet || !script.builtin() || v["marbling.enabled"] == 0.)
-            {
+            if k == VisMarbling && n.sync_host && (pet || !builtin || v["marbling.enabled"] == 0.) {
                 continue;
             }
             if k == FxChromatic {
@@ -239,7 +221,7 @@ impl Renderer {
             });
             let rt = pass.out.get_or_insert_with(|| Buffer::new(f.size)).0;
             if k == FxFeedback && pass.history.is_none() {
-                pass.history = Some(Buffer::new(f.size));
+                pass.history = Some(Buffer::history(f.size));
             }
             // A single window-thread pass owns the active framebuffer and shader.
             unsafe {
@@ -250,7 +232,7 @@ impl Renderer {
                 ClearBackground(BLANK);
                 match k {
                     VisScene => {
-                        if script.builtin() {
+                        if builtin {
                             self.builtins.draw(k, &p, true, f)
                         }
                         script.render(f.view.camera, f.size);

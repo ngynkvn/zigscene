@@ -1,7 +1,7 @@
 //! Session-only presentation mode. It never overwrites saved host settings.
 const std = @import("std");
 const builtin = @import("builtin");
-const rl = @import("../raylib.zig").rl;
+const rl = @import("raylib");
 const ui = @import("../gui/theme.zig");
 const win = struct {
     const POINT = extern struct { x: i32, y: i32 };
