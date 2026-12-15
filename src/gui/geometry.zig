@@ -25,10 +25,6 @@ pub const group_height: f32 = 30;
 pub const row_height: f32 = 44;
 pub const slider_top: f32 = 24;
 pub const slider_height: f32 = 18;
-pub const scene_actions_height: f32 = 40;
-pub const scene_card_height: f32 = 58;
-pub const scene_row_height: f32 = 66;
-
 pub const Size = struct { width: f32, height: f32 };
 
 /// The side panel fills the height between the header and the player, or the

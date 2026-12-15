@@ -6,7 +6,7 @@ const config = @import("../core/config.zig");
 const playback = @import("playback.zig");
 const processor = @import("processor.zig");
 const Queue = @import("Queue.zig");
-const rl = @import("../raylib.zig");
+const rl = @import("raylib");
 
 pub const Repeat = Queue.Repeat;
 pub const LoopRange = Queue.LoopRange;
@@ -356,32 +356,18 @@ test "master volume stays within the mixer range" {
 }
 
 fn writeSilentWav(dir: std.Io.Dir, name: []const u8, frames: u32) !void {
-    const data_bytes: usize = @as(usize, frames) * 2;
-    const wav = try std.testing.allocator.alloc(u8, 44 + data_bytes);
+    const wav = try @import("test_wav.zig").pcm16(frames, 1, 8000);
     defer std.testing.allocator.free(wav);
-    @memset(wav, 0);
-    @memcpy(wav[0..4], "RIFF");
-    std.mem.writeInt(u32, wav[4..8], @intCast(wav.len - 8), .little);
-    @memcpy(wav[8..16], "WAVEfmt ");
-    std.mem.writeInt(u32, wav[16..20], 16, .little);
-    std.mem.writeInt(u16, wav[20..22], 1, .little);
-    std.mem.writeInt(u16, wav[22..24], 1, .little);
-    std.mem.writeInt(u32, wav[24..28], 8000, .little);
-    std.mem.writeInt(u32, wav[28..32], 16000, .little);
-    std.mem.writeInt(u16, wav[32..34], 2, .little);
-    std.mem.writeInt(u16, wav[34..36], 16, .little);
-    @memcpy(wav[36..40], "data");
-    std.mem.writeInt(u32, wav[40..44], @intCast(data_bytes), .little);
     try dir.writeFile(std.testing.io, .{ .sub_path = name, .data = wav });
 }
 
 test "session queues dropped files, skips invalid entries, and preserves active track on failure" {
     if (@import("builtin").os.tag == .emscripten) return;
-    rl.rl.SetTraceLogLevel(rl.rl.LOG_NONE);
-    defer rl.rl.SetTraceLogLevel(rl.rl.LOG_INFO);
+    rl.SetTraceLogLevel(rl.LOG_NONE);
+    defer rl.SetTraceLogLevel(rl.LOG_INFO);
     rl.InitAudioDevice();
     defer rl.CloseAudioDevice();
-    if (!rl.rl.IsAudioDeviceReady()) return error.SkipZigTest;
+    if (!rl.IsAudioDeviceReady()) return error.SkipZigTest;
     rl.SetMasterVolume(0);
 
     var tmp = std.testing.tmpDir(.{});

@@ -90,7 +90,7 @@ pub fn syncSelection(scene: *const Scene) void {
 
 const V = config.Visualizer;
 pub const ColorEntry = struct { name: [:0]const u8, short: [:0]const u8, h: *f32, s: *f32, v: *f32, element: Element };
-fn colorEntry(name: [:0]const u8, short: [:0]const u8, vector: *@import("../ext/vector.zig").Vector3, element: Element) ColorEntry {
+fn colorEntry(name: [:0]const u8, short: [:0]const u8, vector: *rl.Vector3, element: Element) ColorEntry {
     return .{ .name = name, .short = short, .h = &vector.x, .s = &vector.y, .v = &vector.z, .element = element };
 }
 

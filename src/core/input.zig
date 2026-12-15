@@ -5,9 +5,9 @@ const ScriptScene = @import("../scripting/Scene.zig");
 const AudioSession = @import("../audio/Session.zig");
 const processor = @import("../audio/processor.zig");
 const pet = @import("desktop_pet.zig");
-pub const rl = @import("../raylib.zig");
-pub const Config = @import("config.zig");
-pub const debug = @import("debug.zig");
+const rl = @import("raylib");
+const Config = @import("config.zig");
+const debug = @import("debug.zig");
 const Highlight = @import("../graphics/Highlight.zig");
 const Modulation = @import("../modular/Modulation.zig");
 const Tilt = @import("../graphics/visualizers/halo.zig").Tilt;
@@ -75,62 +75,62 @@ pub fn process(state: *State, audio: *AudioSession, script: *ScriptScene) void {
     if (!gui.editingValue() and !pet.compact()) {
         const command = ui.commandDown();
         const shift = ui.shiftDown();
-        if (rl.isKeyPressed(.ESCAPE)) {
+        if (rl.IsKeyPressed(rl.KEY_ESCAPE)) {
             if (Modulation.patch_ui.armed_channel != null) {
                 Modulation.patch_ui.armed_channel = null;
             } else {
                 _ = gui.Network.handleEscape();
             }
         }
-        if (!command and rl.isKeyPressed(.C)) state.camera.projection = switch (state.camera.projection) {
+        if (!command and rl.IsKeyPressed(rl.KEY_C)) state.camera.projection = switch (state.camera.projection) {
             rl.CAMERA_PERSPECTIVE => rl.CAMERA_ORTHOGRAPHIC,
             rl.CAMERA_ORTHOGRAPHIC => rl.CAMERA_PERSPECTIVE,
             else => unreachable,
         };
 
-        if (rl.rl.IsKeyPressed(rl.rl.KEY_F5) or (command and rl.isKeyPressed(.R))) {
+        if (rl.IsKeyPressed(rl.KEY_F5) or (command and rl.IsKeyPressed(rl.KEY_R))) {
             if (script.canReload()) script.reload();
         }
 
-        if (!command and rl.isKeyPressed(.M)) audio.toggleCapture();
+        if (!command and rl.IsKeyPressed(rl.KEY_M)) audio.toggleCapture();
 
         // Shortcuts 1-4 toggle side drawers; H or plain 0 hides/shows the panel.
         if (!command) {
-            if (rl.isKeyPressed(.ONE)) {
+            if (rl.IsKeyPressed(rl.KEY_ONE)) {
                 gui.toggleTab(.layers);
-            } else if (rl.isKeyPressed(.TWO)) {
+            } else if (rl.IsKeyPressed(rl.KEY_TWO)) {
                 gui.toggleTab(.looks);
-            } else if (rl.isKeyPressed(.THREE)) {
+            } else if (rl.IsKeyPressed(rl.KEY_THREE)) {
                 gui.toggleTab(.audio);
-            } else if (rl.isKeyPressed(.FOUR)) {
+            } else if (rl.IsKeyPressed(rl.KEY_FOUR)) {
                 gui.toggleTab(.settings);
-            } else if (rl.isKeyPressed(.H) or rl.isKeyPressed(.ZERO)) {
+            } else if (rl.IsKeyPressed(rl.KEY_H) or rl.IsKeyPressed(rl.KEY_ZERO)) {
                 gui.togglePanel();
             }
         }
 
-        if (!command and rl.isKeyPressed(.N)) gui.Network.toggle();
-        if (!command and rl.isKeyPressed(.I) and gui.Network.open) gui.Network.toggleInspector();
-        if (!command and !shift and rl.isKeyPressed(.F) and !gui.Network.open) {
+        if (!command and rl.IsKeyPressed(rl.KEY_N)) gui.Network.toggle();
+        if (!command and rl.IsKeyPressed(rl.KEY_I) and gui.Network.open) gui.Network.toggleInspector();
+        if (!command and !shift and rl.IsKeyPressed(rl.KEY_F) and !gui.Network.open) {
             rl.ToggleBorderlessWindowed();
         }
-        if ((!command and rl.isKeyPressed(.P)) or (rl.isKeyPressed(.SPACE) and !shift and !ui.keyboardActive())) audio.togglePlayback();
-        if (rl.isKeyPressed(.LEFT_BRACKET)) audio.previousTrack();
-        if (rl.isKeyPressed(.RIGHT_BRACKET)) audio.nextTrack();
-        if (!command and rl.isKeyPressed(.R)) audio.cycleRepeat();
-        if (!command and rl.isKeyPressed(.L)) {
+        if ((!command and rl.IsKeyPressed(rl.KEY_P)) or (rl.IsKeyPressed(rl.KEY_SPACE) and !shift and !ui.keyboardActive())) audio.togglePlayback();
+        if (rl.IsKeyPressed(rl.KEY_LEFT_BRACKET)) audio.previousTrack();
+        if (rl.IsKeyPressed(rl.KEY_RIGHT_BRACKET)) audio.nextTrack();
+        if (!command and rl.IsKeyPressed(rl.KEY_R)) audio.cycleRepeat();
+        if (!command and rl.IsKeyPressed(rl.KEY_L)) {
             if (shift) audio.clearLoop() else audio.stepLoop();
         }
         if (!ui.keyboardActive() and !gui.Network.pointerOver(gui.sceneBounds())) {
-            if (rl.isKeyDown(.LEFT)) state.rotation_offset -= 100 * rl.GetFrameTime();
-            if (rl.isKeyDown(.RIGHT)) state.rotation_offset += 100 * rl.GetFrameTime();
+            if (rl.IsKeyDown(rl.KEY_LEFT)) state.rotation_offset -= 100 * rl.GetFrameTime();
+            if (rl.IsKeyDown(rl.KEY_RIGHT)) state.rotation_offset += 100 * rl.GetFrameTime();
         }
-        if (command and rl.rl.IsKeyPressed(rl.rl.KEY_O)) gui.openAudio(audio);
+        if (command and rl.IsKeyPressed(rl.KEY_O)) gui.openAudio(audio);
         debug.frame();
     }
 
     const shift_held = ui.shiftDown();
-    smoothingHold(&processor.smoothing_held, rl.isKeyPressed(.SPACE) and shift_held, rl.isKeyReleased(.SPACE) or !shift_held, gui.editingValue() or pet.compact());
+    smoothingHold(&processor.smoothing_held, rl.IsKeyPressed(rl.KEY_SPACE) and shift_held, rl.IsKeyReleased(rl.KEY_SPACE) or !shift_held, gui.editingValue() or pet.compact());
 
     if (pet.compact()) return;
     // Turn only after the press frame, so the halo starts from where it was grabbed.

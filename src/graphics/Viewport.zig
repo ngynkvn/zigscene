@@ -2,7 +2,7 @@
 //! Both 2D coordinates and the 3D viewport use this same rectangle.
 const Viewport = @This();
 const std = @import("std");
-const rl = @import("../raylib.zig");
+const rl = @import("raylib");
 
 /// Inset from the render target's left edge, in pixels.
 left: f32 = 0,
@@ -38,26 +38,25 @@ pub fn begin3D(self: Viewport, camera: rl.Camera3D) void {
     // rlgl applies a pushed 2D transform to 3D vertices too; leave it first.
     self.end();
     rl.BeginMode3D(camera);
-    const r = rl.rl;
-    r.rlViewport(@intFromFloat(self.left), @intFromFloat(self.bottom), @intFromFloat(self.width()), @intFromFloat(self.height()));
-    r.rlMatrixMode(r.RL_PROJECTION);
-    r.rlLoadIdentity();
+    rl.rlViewport(@intFromFloat(self.left), @intFromFloat(self.bottom), @intFromFloat(self.width()), @intFromFloat(self.height()));
+    rl.rlMatrixMode(rl.RL_PROJECTION);
+    rl.rlLoadIdentity();
     var fitted_camera = camera;
     // Preserve the horizontal field of view in a narrow editor canvas too.
     const aspect = self.width() / self.height();
     if (aspect < 1) fitted_camera.fovy = if (camera.projection == rl.CAMERA_ORTHOGRAPHIC) camera.fovy / aspect else @min(150, 2 * std.math.atan(@tan(camera.fovy * std.math.pi / 360) / aspect) * 180 / std.math.pi);
-    const frustum = projection(fitted_camera, aspect, r.rlGetCullDistanceNear());
+    const frustum = projection(fitted_camera, aspect, rl.rlGetCullDistanceNear());
     if (camera.projection == rl.CAMERA_ORTHOGRAPHIC)
-        r.rlOrtho(frustum.left, frustum.right, -frustum.top, frustum.top, r.rlGetCullDistanceNear(), r.rlGetCullDistanceFar())
+        rl.rlOrtho(frustum.left, frustum.right, -frustum.top, frustum.top, rl.rlGetCullDistanceNear(), rl.rlGetCullDistanceFar())
     else
-        r.rlFrustum(frustum.left, frustum.right, -frustum.top, frustum.top, r.rlGetCullDistanceNear(), r.rlGetCullDistanceFar());
-    r.rlMatrixMode(r.RL_MODELVIEW);
+        rl.rlFrustum(frustum.left, frustum.right, -frustum.top, frustum.top, rl.rlGetCullDistanceNear(), rl.rlGetCullDistanceFar());
+    rl.rlMatrixMode(rl.RL_MODELVIEW);
 }
 
 /// `EndMode3D` resets the modelview, so the 2D offset is re-applied.
 pub fn end3D(self: Viewport) void {
     rl.EndMode3D();
-    rl.rl.rlViewport(0, 0, @intFromFloat(self.target_width), @intFromFloat(self.target_height));
+    rl.rlViewport(0, 0, @intFromFloat(self.target_width), @intFromFloat(self.target_height));
     self.begin();
 }
 

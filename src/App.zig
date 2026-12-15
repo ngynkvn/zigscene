@@ -14,7 +14,7 @@ const ui = @import("gui/theme.zig");
 const pet = @import("core/desktop_pet.zig");
 const graphics = @import("graphics.zig");
 const gui = @import("gui.zig");
-const rl = @import("raylib.zig");
+const rl = @import("raylib");
 const Renderer = @import("shader/shader.zig").Renderer;
 const Highlight = graphics.Highlight;
 const Motion = @import("graphics/Motion.zig");
@@ -44,7 +44,7 @@ tex_pool: TexturePool = .{},
 applied_window_opacity: f32 = -1,
 applied_fps_limit: i32 = -1,
 applied_always_on_top: ?bool = null,
-applied_exit_key: c_int = rl.rl.KEY_ESCAPE,
+applied_exit_key: c_int = rl.KEY_ESCAPE,
 quit_requested: bool = false,
 
 pub fn create(options: cli.Options) App {
@@ -101,7 +101,7 @@ pub fn frame(self: *App) void {
     defer tracy.frameMarkNamed("zigscene");
     if (gui.takeSettingsReset()) self.resetSettings();
     if (gui.takeFitRequest()) self.input = .{};
-    const frame_start = rl.rl.GetTime();
+    const frame_start = rl.GetTime();
     const dt = rl.GetFrameTime();
     self.audio.update();
     ui.updateScale();
@@ -160,7 +160,7 @@ pub fn frame(self: *App) void {
         .mouse_x = if (self.performance.active) viewport.width() / 2 else mouse.x - @round(viewport.left + (viewport.width() - canvas_w) * 0.5),
         .mouse_y = if (self.performance.active) viewport.height() / 2 else mouse.y - @round(viewport.top + (viewport.height() - canvas_h) * 0.5),
         .wheel = if (accepts_pointer) rl.GetMouseWheelMoveV().y else 0,
-        .mouse_down = @intFromBool(accepts_pointer and rl.IsMouseButtonDown(rl.rl.MOUSE_BUTTON_LEFT)),
+        .mouse_down = @intFromBool(accepts_pointer and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)),
     });
     if (!self.performance.active) gui.prepareScene(&self.script);
     // Apply signal modulation non-destructively for scene and shader rendering only;
@@ -185,7 +185,7 @@ pub fn frame(self: *App) void {
 
     const render_context = tracy.traceNamed(@src(), "Render");
     defer render_context.end();
-    const audio_end = rl.rl.GetTime();
+    const audio_end = rl.GetTime();
     const bg_alpha: f32 = if (self.performance.active) 1 else if (pet.compact()) 0 else std.math.clamp(Config.Shader.alpha_factor, 0, 1);
     var graph_scene = scene;
     graph_scene.viewport = .{ .target_width = canvas_w, .target_height = canvas_h };
@@ -203,9 +203,9 @@ pub fn frame(self: *App) void {
         .pet_compact = pet.compact(),
         .background_alpha = bg_alpha,
     });
-    const scene_end = rl.rl.GetTime();
+    const scene_end = rl.GetTime();
     const ui_end = self.renderWindow(viewport, output_tex, bg_alpha, &mod_guard);
-    debug.record(.{ .audio = audio_end - frame_start, .scene = scene_end - audio_end, .ui = ui_end - scene_end, .present = rl.rl.GetTime() - ui_end });
+    debug.record(.{ .audio = audio_end - frame_start, .scene = scene_end - audio_end, .ui = ui_end - scene_end, .present = rl.GetTime() - ui_end });
     self.applyWindowOpacity();
     self.applyFpsLimit();
     self.applyAlwaysOnTop();
@@ -215,21 +215,21 @@ pub fn frame(self: *App) void {
 fn processPerformance(self: *App) bool {
     if (!Performance.supported or pet.enabled) return false;
     const requested = gui.takePerformanceRequest();
-    const super_down = rl.rl.IsKeyDown(rl.rl.KEY_LEFT_SUPER) or rl.rl.IsKeyDown(rl.rl.KEY_RIGHT_SUPER);
-    if (@import("builtin").os.tag == .macos and super_down and rl.isKeyPressed(.Q)) {
+    const super_down = rl.IsKeyDown(rl.KEY_LEFT_SUPER) or rl.IsKeyDown(rl.KEY_RIGHT_SUPER);
+    if (@import("builtin").os.tag == .macos and super_down and rl.IsKeyPressed(rl.KEY_Q)) {
         self.quit_requested = true;
         return false;
     }
-    const laptop_present = ui.commandDown() and ui.shiftDown() and rl.isKeyPressed(.F);
+    const laptop_present = ui.commandDown() and ui.shiftDown() and rl.IsKeyPressed(rl.KEY_F);
     if (self.performance.active) {
-        if (!rl.isKeyPressed(.ESCAPE) and !rl.isKeyPressed(.F11) and !laptop_present) {
-            if (rl.isKeyPressed(.B)) self.performance.blackout = !self.performance.blackout;
+        if (!rl.IsKeyPressed(rl.KEY_ESCAPE) and !rl.IsKeyPressed(rl.KEY_F11) and !laptop_present) {
+            if (rl.IsKeyPressed(rl.KEY_B)) self.performance.blackout = !self.performance.blackout;
             gui.cueShortcuts(&self.script, true);
             return false;
         }
         self.performance.leave();
     } else {
-        if (!requested and (gui.editingValue() or (!rl.isKeyPressed(.F11) and !laptop_present))) return false;
+        if (!requested and (gui.editingValue() or (!rl.IsKeyPressed(rl.KEY_F11) and !laptop_present))) return false;
         if (!self.performance.enter()) return false;
         gui.cancelInteraction(&self.audio, &self.script);
         self.input.halo_drag = false;
@@ -254,7 +254,7 @@ fn applyAlwaysOnTop(self: *App) void {
     if (@import("builtin").os.tag == .emscripten) return;
     const topmost = pet.compact() or Config.Window.always_on_top;
     if (self.applied_always_on_top == topmost) return;
-    if (topmost) rl.rl.SetWindowState(rl.FLAG_WINDOW_TOPMOST) else rl.rl.ClearWindowState(rl.FLAG_WINDOW_TOPMOST);
+    if (topmost) rl.SetWindowState(rl.FLAG_WINDOW_TOPMOST) else rl.ClearWindowState(rl.FLAG_WINDOW_TOPMOST);
     self.applied_always_on_top = topmost;
 }
 
@@ -270,9 +270,9 @@ fn applyExitKey(self: *App) void {
     // Only compact desktop-pet mode quits on Esc; in the studio editor Esc
     // cancels active interactions (menus, cables, selection, performance mode)
     // without unexpectedly closing the window.
-    const key: c_int = if (pet.compact()) rl.rl.KEY_ESCAPE else rl.rl.KEY_NULL;
+    const key: c_int = if (pet.compact()) rl.KEY_ESCAPE else rl.KEY_NULL;
     if (key == self.applied_exit_key) return;
-    rl.rl.SetExitKey(key);
+    rl.SetExitKey(key);
     self.applied_exit_key = key;
 }
 
@@ -306,7 +306,7 @@ fn updateViewport(self: *App, dt: f32) Viewport {
     };
 }
 
-fn renderWindow(self: *App, viewport: Viewport, output_tex: ?rl.rl.Texture2D, alpha: f32, mod_guard: *Modulation.FrameGuard) f64 {
+fn renderWindow(self: *App, viewport: Viewport, output_tex: ?rl.Texture2D, alpha: f32, mod_guard: *Modulation.FrameGuard) f64 {
     rl.BeginDrawing();
     var background = ui.background;
     background.a = @intFromFloat(@round(alpha * 255));
@@ -320,14 +320,14 @@ fn renderWindow(self: *App, viewport: Viewport, output_tex: ?rl.rl.Texture2D, al
         const th: f32 = @floatFromInt(tex.height);
         const cx = viewport.left + viewport.width() * 0.5;
         const cy = viewport.top + viewport.height() * 0.5;
-        rl.rl.BeginScissorMode(
+        rl.BeginScissorMode(
             @intFromFloat(viewport.left),
             @intFromFloat(viewport.top),
             @intFromFloat(viewport.width()),
             @intFromFloat(viewport.height()),
         );
-        rl.rl.BeginBlendMode(rl.rl.BLEND_ALPHA_PREMULTIPLY);
-        rl.rl.DrawTexturePro(
+        rl.BeginBlendMode(rl.BLEND_ALPHA_PREMULTIPLY);
+        rl.DrawTexturePro(
             tex,
             .{ .x = 0, .y = 0, .width = tw, .height = -th },
             .{ .x = @round(cx - tw * 0.5), .y = @round(cy - th * 0.5), .width = tw, .height = th },
@@ -335,22 +335,22 @@ fn renderWindow(self: *App, viewport: Viewport, output_tex: ?rl.rl.Texture2D, al
             0,
             rl.WHITE,
         );
-        rl.rl.EndBlendMode();
-        rl.rl.EndScissorMode();
+        rl.EndBlendMode();
+        rl.EndScissorMode();
     }
 
     // Restore base values before UI, undo recording, and preset actions run.
     mod_guard.restore();
 
     if (self.performance.blackout) {
-        rl.rl.DrawRectangle(0, 0, rl.GetScreenWidth(), rl.GetScreenHeight(), rl.rl.BLACK);
+        rl.DrawRectangle(0, 0, rl.GetScreenWidth(), rl.GetScreenHeight(), rl.BLACK);
     } else if (pet.compact()) {
         pet.drawHint();
     } else if (!self.performance.active) {
         self.drawEditor();
     }
     self.applyExitKey();
-    const present_start = rl.rl.GetTime();
+    const present_start = rl.GetTime();
     rl.EndDrawing();
     return present_start;
 }

@@ -1,7 +1,6 @@
 const builtin = @import("builtin");
-const Vector3 = @import("../ext/vector.zig").Vector3;
 const controls = @import("../gui/controls.zig");
-const rl = @import("../raylib.zig");
+const rl = @import("raylib");
 
 pub const Window = struct {
     pub const width = if (builtin.os.tag == .emscripten) 1024 else 1280;
@@ -99,8 +98,8 @@ pub const Visualizer = struct {
             .{ "Amplitude", &amplitude, .{ 0, 100 } },
         };
         pub var amplitude: f32 = 60;
-        pub var color1: Vector3 = .{ .x = 0, .y = 0, .z = 0.96 };
-        pub var color2: Vector3 = .{ .x = 100, .y = 1, .z = 0.90 };
+        pub var color1: rl.Vector3 = .{ .x = 0, .y = 0, .z = 0.96 };
+        pub var color2: rl.Vector3 = .{ .x = 100, .y = 1, .z = 0.90 };
     };
 
     pub const WaveFormBar = struct {
@@ -112,14 +111,14 @@ pub const Visualizer = struct {
         pub var amplitude: f32 = 50;
         pub var base_h: f32 = 20;
         pub var trail_decay: f32 = 0.6;
-        pub var color1 = Vector3{ .x = 250, .y = 1, .z = 0.94 };
-        pub var color2 = Vector3{ .x = 270, .y = 1, .z = 0.9 };
-        pub var trail_color = Vector3{ .x = 210, .y = 1, .z = 0.473 };
+        pub var color1 = rl.Vector3{ .x = 250, .y = 1, .z = 0.94 };
+        pub var color2 = rl.Vector3{ .x = 270, .y = 1, .z = 0.9 };
+        pub var trail_color = rl.Vector3{ .x = 210, .y = 1, .z = 0.473 };
     };
 
     pub const Spectrum = struct {
-        pub var color1: Vector3 = .{ .x = 185, .y = 0.35, .z = 0.85 };
-        pub var color2: Vector3 = .{ .x = 210, .y = 0.55, .z = 0.4 };
+        pub var color1: rl.Vector3 = .{ .x = 185, .y = 0.35, .z = 0.85 };
+        pub var color2: rl.Vector3 = .{ .x = 210, .y = 0.55, .z = 0.4 };
         pub var gain: f32 = 3.0;
         pub var height: f32 = 90;
         pub const Scalars = [_]controls.Scalar{
@@ -160,8 +159,8 @@ pub const Visualizer = struct {
         pub var color_scale: f32 = 45;
         pub var bubble_color_scale: f32 = 40;
 
-        pub var color1 = Vector3{ .x = 195, .y = 0.5, .z = 1 };
-        pub var color2 = Vector3{ .x = 117, .y = 1, .z = 1 };
+        pub var color1 = rl.Vector3{ .x = 195, .y = 0.5, .z = 1 };
+        pub var color2 = rl.Vector3{ .x = 117, .y = 1, .z = 1 };
     };
 };
 

@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const rl = @import("../raylib.zig");
+const rl = @import("raylib");
 const Config = @import("../core/config.zig");
 const Motion = @import("../graphics/Motion.zig");
 const Viewport = @import("../graphics/Viewport.zig");
@@ -152,7 +152,7 @@ pub const Renderer = struct {
         // place. The scene still renders, only without the post effects, and
         // raylib ignores uniform writes to missing (-1) locations.
         if (renderer.chroma_factor_location == -1 or renderer.noise_factor_location == -1) {
-            rl.rl.TraceLog(rl.rl.LOG_WARNING, "zigscene: post-processing shader unavailable; rendering without chroma and noise");
+            rl.TraceLog(rl.LOG_WARNING, "zigscene: post-processing shader unavailable; rendering without chroma and noise");
         }
         return renderer;
     }
@@ -164,17 +164,8 @@ pub const Renderer = struct {
         self.* = undefined;
     }
 
-    pub fn drawMarbling(self: *Renderer, dt: f32, viewport: Viewport, motion: Motion, tint: rl.Color) void {
-        self.marbling.drawWith(dt, viewport, motion, MarblingParams.fromConfig(), &self.marbling.phase, tint);
-    }
-
     pub fn drawMarblingWith(self: *Renderer, dt: f32, viewport: Viewport, motion: Motion, params: MarblingParams, phase: *f32, tint: rl.Color) void {
         self.marbling.drawWith(dt, viewport, motion, params, phase, tint);
-    }
-
-    /// Per-frame post-effect uniforms. Call inside `BeginShaderMode(program)`.
-    pub fn setUniforms(self: *const Renderer, time: f32, noise_factor: f32, background_alpha: f32) void {
-        self.setChromaticUniforms(time, Config.Shader.chroma_factor, noise_factor, background_alpha);
     }
 
     pub fn setChromaticUniforms(self: *const Renderer, time: f32, chroma_factor: f32, noise_factor: f32, background_alpha: f32) void {
@@ -190,7 +181,6 @@ const Marbling = struct {
     program: rl.Shader,
     flow_location: c_int,
     finish_location: c_int,
-    phase: f32 = 0,
 
     fn init() Marbling {
         const program = rl.LoadShaderFromMemory(vertex_source, marbling_source);
@@ -200,7 +190,7 @@ const Marbling = struct {
             .finish_location = rl.rlGetLocationUniform(program.id, "surfaceFinish"),
         };
         if (marbling.flow_location < 0 or marbling.finish_location < 0) {
-            rl.rl.TraceLog(rl.rl.LOG_WARNING, "zigscene: marbling shader unavailable");
+            rl.TraceLog(rl.LOG_WARNING, "zigscene: marbling shader unavailable");
         }
         return marbling;
     }
@@ -218,21 +208,21 @@ const Marbling = struct {
         const finish = [3]f32{ params.contours, params.dots, params.grain };
 
         rl.BeginShaderMode(self.program);
-        rl.SetShaderValue(self.program, self.flow_location, &flow, rl.rl.RL_SHADER_UNIFORM_VEC4);
-        rl.SetShaderValue(self.program, self.finish_location, &finish, rl.rl.RL_SHADER_UNIFORM_VEC3);
+        rl.SetShaderValue(self.program, self.flow_location, &flow, rl.RL_SHADER_UNIFORM_VEC4);
+        rl.SetShaderValue(self.program, self.finish_location, &finish, rl.RL_SHADER_UNIFORM_VEC3);
         // This pass replaces the viewport's clear color, including its alpha.
         // Begin/EndShaderMode flush the batch before each blend state change.
-        rl.rl.rlDisableColorBlend();
+        rl.rlDisableColorBlend();
         // Procedural shader only needs normalized UVs. Borrow rlgl's white pixel.
-        const texture: rl.Texture2D = .{ .id = rl.rl.rlGetTextureIdDefault(), .width = 1, .height = 1 };
-        rl.rl.DrawTexturePro(texture, .{ .width = 1, .height = 1 }, .{
+        const texture: rl.Texture2D = .{ .id = rl.rlGetTextureIdDefault(), .width = 1, .height = 1 };
+        rl.DrawTexturePro(texture, .{ .width = 1, .height = 1 }, .{
             .x = viewport.left,
             .y = viewport.top,
             .width = width,
             .height = height,
         }, .{}, 0, tint);
         rl.EndShaderMode();
-        rl.rl.rlEnableColorBlend();
+        rl.rlEnableColorBlend();
     }
 };
 

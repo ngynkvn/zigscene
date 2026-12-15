@@ -58,6 +58,31 @@ pub fn fieldHeight(value: *f32, scene: *const Scene) f32 {
     return if (Modulation.patch_ui.expanded_target == idx) geometry.row_height + mod_strip_height else geometry.row_height;
 }
 
+fn adjustNumber(value: *f32, range: [2]f32, mode: enum { scalar, fps }) void {
+    const fine = ui.shiftDown();
+    const step: f32 = switch (mode) {
+        .scalar => (range[1] - range[0]) / (if (fine) @as(f32, 1000) else 100),
+        .fps => if (fine) 1 else 10,
+    };
+    if (rl.IsKeyPressed(rl.KEY_LEFT) or rl.IsKeyPressedRepeat(rl.KEY_LEFT)) value.* -= step;
+    if (rl.IsKeyPressed(rl.KEY_RIGHT) or rl.IsKeyPressedRepeat(rl.KEY_RIGHT)) value.* += step;
+    if (rl.IsKeyPressed(rl.KEY_HOME)) value.* = range[0];
+    if (rl.IsKeyPressed(rl.KEY_END)) value.* = range[1];
+}
+
+/// Return true when the active text box has already drawn this frame.
+fn editNumber(id: usize, bounds: rl.Rectangle, value: *f32) bool {
+    if (editing != id) return false;
+    if (rl.IsKeyPressed(rl.KEY_ESCAPE)) {
+        value.* = editing_original;
+        editing = null;
+        return false;
+    }
+    if (ui.valueBox(bounds, &editing_buffer, value) or rl.IsKeyPressed(rl.KEY_TAB) or
+        (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and !ui.hovered(bounds))) editing = null;
+    return true;
+}
+
 /// Shared scalar row with numeric editing, keyboard steps, modified dot, reset icon,
 /// right-click reset, optional live modulation tick, and slider. Returns true if reset requested.
 pub fn scalarRowWithMod(
@@ -87,21 +112,8 @@ pub fn scalarRowWithMod(
     if (!locked and modified) rl.DrawCircleV(.{ .x = view.x + 2, .y = y + 11 }, 2, ui.accent);
     const box = ui.rect(view.x + view.width - 98, y, 64, 24);
     const focused = ui.focusable(0x10000000 + id, box, row_enabled);
-    if (focused and editing == null) {
-        const step = (range[1] - range[0]) / (if (rl.IsKeyDown(rl.KEY_LEFT_SHIFT) or rl.IsKeyDown(rl.KEY_RIGHT_SHIFT)) @as(f32, 1000) else 100);
-        if (rl.IsKeyPressed(rl.KEY_LEFT) or rl.IsKeyPressedRepeat(rl.KEY_LEFT)) value.* -= step;
-        if (rl.IsKeyPressed(rl.KEY_RIGHT) or rl.IsKeyPressedRepeat(rl.KEY_RIGHT)) value.* += step;
-        if (rl.IsKeyPressed(rl.KEY_HOME)) value.* = range[0];
-        if (rl.IsKeyPressed(rl.KEY_END)) value.* = range[1];
-    }
-    if (editing == id and rl.IsKeyPressed(rl.KEY_ESCAPE)) {
-        value.* = editing_original;
-        editing = null;
-    }
-    if (editing == id) {
-        if (ui.valueBox(box, &editing_buffer, value) or rl.IsKeyPressed(rl.KEY_TAB) or
-            (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and !ui.hovered(box))) editing = null;
-    } else {
+    if (focused and editing == null) adjustNumber(value, range, .scalar);
+    if (!editNumber(id, box, value)) {
         var buf: [32]u8 = undefined;
         const number = if (locked) "Lua" else if (range[1] <= 2)
             std.mem.printSentinel(&buf, "{d:.3}", .{value.*}, 0) catch unreachable
@@ -304,21 +316,8 @@ pub fn compactNumberBox(id: usize, bounds: rl.Rectangle, value: *f32, range: [2]
     if (!can_edit and editing == id) editing = null;
     if (was_editing and can_edit) editing_seen = true;
     const focused = ui.focusable(0x10000000 + id, bounds, can_edit);
-    if (focused and editing == null) {
-        const step: f32 = if (rl.IsKeyDown(rl.KEY_LEFT_SHIFT) or rl.IsKeyDown(rl.KEY_RIGHT_SHIFT)) 1 else 10;
-        if (rl.IsKeyPressed(rl.KEY_LEFT) or rl.IsKeyPressedRepeat(rl.KEY_LEFT)) value.* -= step;
-        if (rl.IsKeyPressed(rl.KEY_RIGHT) or rl.IsKeyPressedRepeat(rl.KEY_RIGHT)) value.* += step;
-        if (rl.IsKeyPressed(rl.KEY_HOME)) value.* = range[0];
-        if (rl.IsKeyPressed(rl.KEY_END)) value.* = range[1];
-    }
-    if (editing == id and rl.IsKeyPressed(rl.KEY_ESCAPE)) {
-        value.* = editing_original;
-        editing = null;
-    }
-    if (editing == id) {
-        if (ui.valueBox(bounds, &editing_buffer, value) or rl.IsKeyPressed(rl.KEY_TAB) or
-            (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and !ui.hovered(bounds))) editing = null;
-    } else {
+    if (focused and editing == null) adjustNumber(value, range, .fps);
+    if (!editNumber(id, bounds, value)) {
         var buf: [32]u8 = undefined;
         const text = if (locked) "Lua" else if (value.* <= 0) "Off" else std.mem.printSentinel(&buf, "{d:.0}", .{value.*}, 0) catch unreachable;
         const over = can_edit and ui.hovered(bounds);
@@ -342,11 +341,7 @@ pub fn slider(id: usize, bounds: rl.Rectangle, value: *f32, min: f32, max: f32, 
 pub fn sliderWithMod(id: usize, bounds: rl.Rectangle, value: *f32, min: f32, max: f32, enabled: bool, hue: bool, live_value: ?f32) bool {
     // Host and Lua fields register their numeric box; standalone sliders (volume) register here.
     if (id == volume_id and ui.focusable(0x20000000 + id, bounds, enabled) and !ui.typing) {
-        const step = (max - min) / (if (rl.IsKeyDown(rl.KEY_LEFT_SHIFT) or rl.IsKeyDown(rl.KEY_RIGHT_SHIFT)) @as(f32, 1000) else 100);
-        if (rl.IsKeyPressed(rl.KEY_LEFT) or rl.IsKeyPressedRepeat(rl.KEY_LEFT)) value.* -= step;
-        if (rl.IsKeyPressed(rl.KEY_RIGHT) or rl.IsKeyPressedRepeat(rl.KEY_RIGHT)) value.* += step;
-        if (rl.IsKeyPressed(rl.KEY_HOME)) value.* = min;
-        if (rl.IsKeyPressed(rl.KEY_END)) value.* = max;
+        adjustNumber(value, .{ min, max }, .scalar);
         value.* = std.math.clamp(value.*, min, max);
     }
     const over = enabled and ui.hovered(bounds);

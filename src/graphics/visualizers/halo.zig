@@ -1,8 +1,8 @@
 const Frame = @import("../Frame.zig");
 const std = @import("std");
-const rl = @import("../../raylib.zig");
+const rl = @import("raylib");
 const Config = @import("../../core/config.zig").Visualizer.Halo;
-const hsv = @import("../../ext/color.zig").Color.hsv.vec3;
+const hsv = @import("../../ext/color.zig").hsv;
 
 const Vec3 = @Vector(3, f32);
 fn cross(a: Vec3, b: Vec3) Vec3 {
@@ -125,10 +125,10 @@ pub const Halo = struct {
         // Shrink about the center so the whole ring fits a small viewport.
         const extent = params.radius + params.depth + 65;
         const fit = @min(1, @min(frame.viewport.width(), frame.viewport.height()) / (extent * 2 + 24));
-        rl.rl.rlPushMatrix();
-        defer rl.rl.rlPopMatrix();
+        rl.rlPushMatrix();
+        defer rl.rlPopMatrix();
         rl.rlTranslatef(center.x, center.y, 0);
-        rl.rl.rlScalef(fit, fit, 1);
+        rl.rlScalef(fit, fit, 1);
         rl.rlTranslatef(-center.x, -center.y, 0);
         const focal = 4 * extent;
         const inner_radius = params.radius + energy * 20 + pulse * 14;
@@ -146,7 +146,7 @@ pub const Halo = struct {
                 .x = params.hue + @sin(angle) * 12 + energy * 12,
                 .y = params.saturation,
                 .z = params.brightness * std.math.clamp(0.35 + level * 0.55 + pulse * 0.15, 0, 1),
-            }).into();
+            });
             rl.DrawLineEx(inner, tip, spoke_width, focus.tint(.halo, color));
             if (i == 0) {
                 first_tip = tip;
@@ -155,7 +155,7 @@ pub const Halo = struct {
             }
             previous_tip = tip;
         }
-        rl.DrawLineEx(previous_tip, first_tip, ring_width, focus.tint(.halo, hsv(.{ .x = params.hue, .y = params.saturation, .z = params.brightness * 0.55 }).into()));
+        rl.DrawLineEx(previous_tip, first_tip, ring_width, focus.tint(.halo, hsv(.{ .x = params.hue, .y = params.saturation, .z = params.brightness * 0.55 })));
     }
 };
 

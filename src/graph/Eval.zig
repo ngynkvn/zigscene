@@ -1,7 +1,7 @@
 //! Runtime topological evaluator for the modular Signal + Visual + FX operator graph.
 //! Produces live signal sparklines and per-node GPU textures for Output and Phase 4 node previews.
 const std = @import("std");
-const rl = @import("../raylib.zig");
+const rl = @import("raylib");
 const Config = @import("../core/config.zig");
 const Signals = @import("../modular/Signals.zig");
 const GraphMod = @import("Graph.zig");
@@ -17,13 +17,11 @@ const Motion = @import("../graphics/Motion.zig");
 const ScriptScene = @import("../scripting/Scene.zig");
 const Renderer = @import("../shader/shader.zig").Renderer;
 const MarblingParams = @import("../shader/shader.zig").MarblingParams;
-const Halo = @import("../graphics/visualizers/halo.zig").Halo;
-const FFTSpectrum = @import("../graphics/visualizers/spectrum.zig").FFTSpectrum;
-const waveform = @import("../graphics/visualizers/waveform.zig");
-const WaveFormLine = waveform.WaveFormLine;
-const WaveFormBar = waveform.WaveFormBar;
-const Bubble = @import("../graphics/visualizers/bubble.zig").Bubble;
-const Vector3 = @import("../ext/vector.zig").Vector3;
+const Halo = graphics.Halo;
+const FFTSpectrum = graphics.FFTSpectrum;
+const WaveFormLine = graphics.WaveFormLine;
+const WaveFormBar = graphics.WaveFormBar;
+const Bubble = graphics.Bubble;
 
 const Eval = @This();
 
@@ -225,15 +223,34 @@ pub const RenderInput = struct {
     background_alpha: f32,
 };
 
-fn drawFullQuad(tex: rl.Texture2D, w: f32, h: f32, tint: rl.Color) void {
-    rl.rl.DrawTexturePro(
+fn inputTexture(self: *const Eval, graph: *const Graph, node_id: u16, slot: u8) ?rl.Texture2D {
+    return self.nodeTexture(graph.inputSource(node_id, slot) orelse return null);
+}
+
+fn beginTarget(target: rl.RenderTexture2D) void {
+    rl.BeginTextureMode(target);
+    rl.ClearBackground(rl.BLANK);
+}
+
+fn beginEffect(target: rl.RenderTexture2D, shader: rl.Shader) void {
+    beginTarget(target);
+    rl.BeginShaderMode(shader);
+}
+
+/// Flush the full-screen pass before restoring blending for subsequent layers.
+fn finishEffect(tex: rl.Texture2D, w: f32, h: f32) void {
+    rl.rlDisableColorBlend();
+    rl.DrawTexturePro(
         tex,
         .{ .x = 0, .y = 0, .width = @floatFromInt(tex.width), .height = -@as(f32, @floatFromInt(tex.height)) },
         .{ .x = 0, .y = 0, .width = w, .height = h },
         .{},
         0,
-        tint,
+        rl.WHITE,
     );
+    rl.EndShaderMode();
+    rl.rlEnableColorBlend();
+    rl.EndTextureMode();
 }
 
 /// Reuse the signal pass order for the same graph snapshot. Only the editor needs every preview.
@@ -259,29 +276,21 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
         st.texture = null;
         if (!needed[idx]) continue;
 
-        if (node.kind == .output) {
-            if (graph.inputSource(node.id, 0)) |src_id| st.texture = self.nodeTexture(src_id);
-            continue;
-        }
-
-        if (node.bypass) {
-            if (node.kind.inputCount() > 0) {
-                if (graph.inputSource(node.id, 0)) |src_id| st.texture = self.nodeTexture(src_id);
-            }
+        if (node.kind == .output or node.bypass) {
+            if (node.kind.inputCount() > 0) st.texture = self.inputTexture(graph, node.id, 0);
             continue;
         }
 
         // Accumulate straight-alpha primitives into premultiplied graph textures.
         if (fam == .visual) {
-            rl.rl.rlSetBlendFactorsSeparate(rl.rl.RL_SRC_ALPHA, rl.rl.RL_ONE_MINUS_SRC_ALPHA, rl.rl.RL_ONE, rl.rl.RL_ONE_MINUS_SRC_ALPHA, rl.rl.RL_FUNC_ADD, rl.rl.RL_FUNC_ADD);
-            rl.rl.BeginBlendMode(rl.rl.BLEND_CUSTOM_SEPARATE);
+            rl.rlSetBlendFactorsSeparate(rl.RL_SRC_ALPHA, rl.RL_ONE_MINUS_SRC_ALPHA, rl.RL_ONE, rl.RL_ONE_MINUS_SRC_ALPHA, rl.RL_FUNC_ADD, rl.RL_FUNC_ADD);
+            rl.BeginBlendMode(rl.BLEND_CUSTOM_SEPARATE);
         }
-        defer if (fam == .visual) rl.rl.EndBlendMode();
+        defer if (fam == .visual) rl.EndBlendMode();
         switch (node.kind) {
             .vis_scene => {
                 const rt = input.pool.acquireOutput(node.id) orelse continue;
-                rl.BeginTextureMode(rt);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                beginTarget(rt);
                 local_viewport.begin();
                 if (input.script.usesBuiltin()) input.builtin.render(local_frame);
                 input.script.render(local_frame.camera, local_viewport);
@@ -300,8 +309,7 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
                 };
                 st.halo.updateWith(input.dt, local_frame.spectrum, params.spin);
                 const rt = input.pool.acquireOutput(node.id) orelse continue;
-                rl.BeginTextureMode(rt);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                beginTarget(rt);
                 st.halo.renderWith(local_frame, params);
                 rl.EndTextureMode();
                 st.texture = rt.texture;
@@ -314,8 +322,7 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
                     .color2 = .{ .x = self.effectiveParam(graph, node, 3), .y = 0.6, .z = 0.48 },
                 };
                 const rt = input.pool.acquireOutput(node.id) orelse continue;
-                rl.BeginTextureMode(rt);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                beginTarget(rt);
                 FFTSpectrum.renderWith(local_frame, params);
                 rl.EndTextureMode();
                 st.texture = rt.texture;
@@ -327,8 +334,7 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
                     .color2 = .{ .x = self.effectiveParam(graph, node, 2), .y = 0.85, .z = 0.92 },
                 };
                 const rt = input.pool.acquireOutput(node.id) orelse continue;
-                rl.BeginTextureMode(rt);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                beginTarget(rt);
                 WaveFormLine.renderWith(local_frame, params);
                 rl.EndTextureMode();
                 st.texture = rt.texture;
@@ -345,8 +351,7 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
                 };
                 st.wave_bars.advanceWith(input.dt, params);
                 const rt = input.pool.acquireOutput(node.id) orelse continue;
-                rl.BeginTextureMode(rt);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                beginTarget(rt);
                 st.wave_bars.renderWith(local_frame, params);
                 rl.EndTextureMode();
                 st.texture = rt.texture;
@@ -356,12 +361,11 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
                     .ring_radius = self.effectiveParam(graph, node, 0),
                     .sphere_radius = self.effectiveParam(graph, node, 1),
                     .effect = self.effectiveParam(graph, node, 2),
-                    .color1 = Vector3{ .x = self.effectiveParam(graph, node, 3), .y = 0.6, .z = 1.0 },
-                    .color2 = Vector3{ .x = self.effectiveParam(graph, node, 4), .y = 0.9, .z = 1.0 },
+                    .color1 = rl.Vector3{ .x = self.effectiveParam(graph, node, 3), .y = 0.6, .z = 1.0 },
+                    .color2 = rl.Vector3{ .x = self.effectiveParam(graph, node, 4), .y = 0.9, .z = 1.0 },
                 };
                 const rt = input.pool.acquireOutput(node.id) orelse continue;
-                rl.BeginTextureMode(rt);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                beginTarget(rt);
                 local_viewport.begin();
                 Bubble.renderWith(local_frame, params);
                 local_viewport.end();
@@ -384,15 +388,13 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
                 const rt = input.pool.acquireOutput(node.id) orelse continue;
                 const alpha_byte: u8 = @intFromFloat(@round(std.math.clamp(input.background_alpha, 0, 1) * 255));
                 const tint = local_frame.focus.tint(.marbling, .{ .r = 255, .g = 255, .b = 255, .a = if (node.sync_host) alpha_byte else 255 });
-                rl.BeginTextureMode(rt);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                beginTarget(rt);
                 input.renderer.drawMarblingWith(input.dt, local_viewport, input.motion, params, &st.marbling_phase, tint);
                 rl.EndTextureMode();
                 st.texture = rt.texture;
             },
             .fx_feedback => {
-                const in_tex = if (graph.inputSource(node.id, 0)) |sid| self.nodeTexture(sid) else null;
-                const src = in_tex orelse continue;
+                const src = self.inputTexture(graph, node.id, 0) orelse continue;
                 const dest = input.pool.acquireOutput(node.id) orelse continue;
                 const prev = input.pool.acquireFeedback(node.id) orelse continue;
                 const params = feedbackStep(.{
@@ -403,22 +405,16 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
                 }, input.dt);
                 const fx = &input.renderer.fx;
                 const aspect: f32 = fw / @max(fh, 1);
-                rl.BeginTextureMode(dest);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
-                rl.BeginShaderMode(fx.feedback);
-                rl.rl.SetShaderValueTexture(fx.feedback, fx.fb_prev_loc, prev.texture);
-                rl.SetShaderValue(fx.feedback, fx.fb_params_loc, &params, rl.rl.RL_SHADER_UNIFORM_VEC4);
+                beginEffect(dest, fx.feedback);
+                rl.SetShaderValueTexture(fx.feedback, fx.fb_prev_loc, prev.texture);
+                rl.SetShaderValue(fx.feedback, fx.fb_params_loc, &params, rl.RL_SHADER_UNIFORM_VEC4);
                 rl.SetShaderValue(fx.feedback, fx.fb_aspect_loc, &aspect, rl.RL_SHADER_UNIFORM_FLOAT);
-                rl.rl.rlDisableColorBlend();
-                drawFullQuad(src, fw, fh, rl.WHITE);
-                rl.EndShaderMode();
-                rl.rl.rlEnableColorBlend();
-                rl.EndTextureMode();
+                finishEffect(src, fw, fh);
                 // Swap so `prev` now stores this frame's result (O(1), zero copy).
                 st.texture = input.pool.swapFeedback(node.id);
             },
             .fx_glow => {
-                const src = (if (graph.inputSource(node.id, 0)) |sid| self.nodeTexture(sid) else null) orelse continue;
+                const src = self.inputTexture(graph, node.id, 0) orelse continue;
                 const dest = input.pool.acquireOutput(node.id) orelse continue;
                 const texel = [2]f32{ 1.0 / fw, 1.0 / fh };
                 const params = [4]f32{
@@ -428,20 +424,14 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
                     0,
                 };
                 const fx = &input.renderer.fx;
-                rl.BeginTextureMode(dest);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
-                rl.BeginShaderMode(fx.glow);
-                rl.SetShaderValue(fx.glow, fx.glow_texel_loc, &texel, rl.rl.RL_SHADER_UNIFORM_VEC2);
-                rl.SetShaderValue(fx.glow, fx.glow_params_loc, &params, rl.rl.RL_SHADER_UNIFORM_VEC4);
-                rl.rl.rlDisableColorBlend();
-                drawFullQuad(src, fw, fh, rl.WHITE);
-                rl.EndShaderMode();
-                rl.rl.rlEnableColorBlend();
-                rl.EndTextureMode();
+                beginEffect(dest, fx.glow);
+                rl.SetShaderValue(fx.glow, fx.glow_texel_loc, &texel, rl.RL_SHADER_UNIFORM_VEC2);
+                rl.SetShaderValue(fx.glow, fx.glow_params_loc, &params, rl.RL_SHADER_UNIFORM_VEC4);
+                finishEffect(src, fw, fh);
                 st.texture = dest.texture;
             },
             .fx_kaleidoscope => {
-                const src = (if (graph.inputSource(node.id, 0)) |sid| self.nodeTexture(sid) else null) orelse continue;
+                const src = self.inputTexture(graph, node.id, 0) orelse continue;
                 const dest = input.pool.acquireOutput(node.id) orelse continue;
                 const params = [4]f32{
                     self.effectiveParam(graph, node, 0),
@@ -450,19 +440,13 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
                     fw / fh,
                 };
                 const fx = &input.renderer.fx;
-                rl.BeginTextureMode(dest);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
-                rl.BeginShaderMode(fx.kaleidoscope);
-                rl.SetShaderValue(fx.kaleidoscope, fx.kaleido_params_loc, &params, rl.rl.RL_SHADER_UNIFORM_VEC4);
-                rl.rl.rlDisableColorBlend();
-                drawFullQuad(src, fw, fh, rl.WHITE);
-                rl.EndShaderMode();
-                rl.rl.rlEnableColorBlend();
-                rl.EndTextureMode();
+                beginEffect(dest, fx.kaleidoscope);
+                rl.SetShaderValue(fx.kaleidoscope, fx.kaleido_params_loc, &params, rl.RL_SHADER_UNIFORM_VEC4);
+                finishEffect(src, fw, fh);
                 st.texture = dest.texture;
             },
             .fx_color_grade => {
-                const src = (if (graph.inputSource(node.id, 0)) |sid| self.nodeTexture(sid) else null) orelse continue;
+                const src = self.inputTexture(graph, node.id, 0) orelse continue;
                 const dest = input.pool.acquireOutput(node.id) orelse continue;
                 const params = [4]f32{
                     self.effectiveParam(graph, node, 0) / 360.0,
@@ -471,19 +455,13 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
                     self.effectiveParam(graph, node, 3),
                 };
                 const fx = &input.renderer.fx;
-                rl.BeginTextureMode(dest);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
-                rl.BeginShaderMode(fx.color_grade);
-                rl.SetShaderValue(fx.color_grade, fx.grade_params_loc, &params, rl.rl.RL_SHADER_UNIFORM_VEC4);
-                rl.rl.rlDisableColorBlend();
-                drawFullQuad(src, fw, fh, rl.WHITE);
-                rl.EndShaderMode();
-                rl.rl.rlEnableColorBlend();
-                rl.EndTextureMode();
+                beginEffect(dest, fx.color_grade);
+                rl.SetShaderValue(fx.color_grade, fx.grade_params_loc, &params, rl.RL_SHADER_UNIFORM_VEC4);
+                finishEffect(src, fw, fh);
                 st.texture = dest.texture;
             },
             .fx_chromatic => {
-                const src = (if (graph.inputSource(node.id, 0)) |sid| self.nodeTexture(sid) else null) orelse continue;
+                const src = self.inputTexture(graph, node.id, 0) orelse continue;
                 const chroma = if (node.sync_host) Config.Shader.chroma_factor else self.effectiveParam(graph, node, 0);
                 const noise = if (input.pet_compact) @as(f32, 0) else if (node.sync_host) Config.Shader.noise_factor else self.effectiveParam(graph, node, 1);
                 if (chroma <= 0 and noise <= 0) {
@@ -491,20 +469,14 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
                     continue;
                 }
                 const dest = input.pool.acquireOutput(node.id) orelse continue;
-                rl.BeginTextureMode(dest);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
-                rl.BeginShaderMode(input.renderer.program);
+                beginEffect(dest, input.renderer.program);
                 input.renderer.setChromaticUniforms(input.time, chroma, noise, input.background_alpha);
-                rl.rl.rlDisableColorBlend();
-                drawFullQuad(src, fw, fh, rl.WHITE);
-                rl.EndShaderMode();
-                rl.rl.rlEnableColorBlend();
-                rl.EndTextureMode();
+                finishEffect(src, fw, fh);
                 st.texture = dest.texture;
             },
             .fx_composite => {
-                const tex_a = if (graph.inputSource(node.id, 0)) |sid| self.nodeTexture(sid) else null;
-                const tex_b = if (graph.inputSource(node.id, 1)) |sid| self.nodeTexture(sid) else null;
+                const tex_a = self.inputTexture(graph, node.id, 0);
+                const tex_b = self.inputTexture(graph, node.id, 1);
                 const opacity = self.effectiveParam(graph, node, 1);
                 if (tex_b == null or opacity == 0) {
                     st.texture = tex_a;
@@ -522,16 +494,10 @@ pub fn render(self: *Eval, graph: *const Graph, order: []const usize, input: Ren
                     0,
                 };
                 const fx = &input.renderer.fx;
-                rl.BeginTextureMode(dest);
-                rl.rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
-                rl.BeginShaderMode(fx.composite);
-                rl.rl.SetShaderValueTexture(fx.composite, fx.comp_tex_b_loc, tex_b.?);
-                rl.SetShaderValue(fx.composite, fx.comp_params_loc, &params, rl.rl.RL_SHADER_UNIFORM_VEC4);
-                rl.rl.rlDisableColorBlend();
-                drawFullQuad(tex_a orelse tex_b.?, fw, fh, rl.WHITE);
-                rl.EndShaderMode();
-                rl.rl.rlEnableColorBlend();
-                rl.EndTextureMode();
+                beginEffect(dest, fx.composite);
+                rl.SetShaderValueTexture(fx.composite, fx.comp_tex_b_loc, tex_b.?);
+                rl.SetShaderValue(fx.composite, fx.comp_params_loc, &params, rl.RL_SHADER_UNIFORM_VEC4);
+                finishEffect(tex_a orelse tex_b.?, fw, fh);
                 st.texture = dest.texture;
             },
             else => {},

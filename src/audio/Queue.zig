@@ -66,11 +66,6 @@ pub const TrackQueue = struct {
         self.current = 0;
     }
 
-    pub fn currentPath(self: *const TrackQueue) ?[]const u8 {
-        if (self.len == 0 or self.current >= self.len) return null;
-        return self.entries[self.current];
-    }
-
     pub fn pathAt(self: *const TrackQueue, index: usize) ?[]const u8 {
         if (index >= self.len) return null;
         return self.entries[index];
@@ -207,7 +202,7 @@ test "track queue replaces, navigates, wraps, and respects repeat modes" {
 
     try queue.replace(std.testing.allocator, &.{ "a.wav", "b.wav", "c.wav" });
     try std.testing.expectEqual(@as(usize, 3), queue.len);
-    try std.testing.expectEqualStrings("a.wav", queue.currentPath().?);
+    try std.testing.expectEqualStrings("a.wav", queue.pathAt(queue.current).?);
     try std.testing.expect(!queue.shouldLoopStream(false));
 
     // Default repeat (.all) wraps in both directions.
@@ -257,10 +252,10 @@ test "removing a failed queued track preserves the active track index" {
     queue.current = 1;
     queue.removeAt(std.testing.allocator, 0);
     try std.testing.expectEqual(@as(usize, 0), queue.current);
-    try std.testing.expectEqualStrings("keep.wav", queue.currentPath().?);
+    try std.testing.expectEqualStrings("keep.wav", queue.pathAt(queue.current).?);
     queue.removeAt(std.testing.allocator, 1);
     try std.testing.expectEqual(@as(usize, 2), queue.len);
-    try std.testing.expectEqualStrings("keep.wav", queue.currentPath().?);
+    try std.testing.expectEqualStrings("keep.wav", queue.pathAt(queue.current).?);
     try std.testing.expectEqualStrings("good.wav", queue.pathAt(1).?);
 }
 
