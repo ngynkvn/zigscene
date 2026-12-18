@@ -10,6 +10,9 @@ const GraphMod = @import("../graph/Graph.zig");
 const allocator = @import("../core/memory.zig").allocator;
 pub const capacity = 24;
 pub const cue_count = 4;
+// Full 24-look libraries with routed graphs exceed 512 KiB. Leave room for
+// escaped scene paths and parameters while bounding native startup reads.
+const file_limit = 4 * 1024 * 1024;
 const Pair = struct { name: []const u8, value: f64 };
 const ModRecord = struct { channel: []const u8, target: []const u8, amount: f64, invert: bool = false, enabled: bool = true };
 const LfoRecord = struct { shape: Signals.LfoShape = .sine, rate_hz: f64 = 0.5 };
@@ -411,7 +414,7 @@ pub fn init(preferences_path: ?[]const u8) void {
     const preferences = preferences_path orelse return;
     const parent = std.fs.path.dirname(preferences) orelse return;
     file_path = std.fs.path.join(allocator, &.{ parent, "presets.json" }) catch return;
-    const source = std.Io.Dir.cwd().readFileAlloc(std.Io.Threaded.global_single_threaded.io(), file_path.?, allocator, .limited(512 * 1024)) catch |err| {
+    const source = std.Io.Dir.cwd().readFileAlloc(std.Io.Threaded.global_single_threaded.io(), file_path.?, allocator, .limited(file_limit)) catch |err| {
         load_failed = err != error.FileNotFound;
         return;
     };
@@ -431,13 +434,20 @@ pub fn persistent() bool {
 pub fn write(dir: std.Io.Dir, io: std.Io, path: []const u8, library: *const Store) !void {
     const source = try library.encode(allocator);
     defer allocator.free(source);
-    if (std.fs.path.dirname(path)) |parent| try dir.createDirPath(io, parent);
-    const temporary = try std.fmt.allocPrint(allocator, "{s}.tmp", .{path});
-    defer allocator.free(temporary);
-    defer dir.deleteFile(io, temporary) catch {};
-    try dir.writeFile(io, .{ .sub_path = temporary, .data = source });
-    try dir.rename(temporary, dir, path, io);
+    try writeEncoded(dir, io, path, source);
 }
+
+fn writeEncoded(dir: std.Io.Dir, io: std.Io, path: []const u8, source: []const u8) !void {
+    // readFileAlloc rejects the exact limit too. Never replace a readable library
+    // with a file the next launch would refuse.
+    if (source.len >= file_limit) return error.StreamTooLong;
+    if (std.fs.path.dirname(path)) |parent| try dir.createDirPath(io, parent);
+    var atomic = try dir.createFileAtomic(io, path, .{ .replace = true });
+    defer atomic.deinit(io);
+    try atomic.file.writeStreamingAll(io, source);
+    try atomic.replace(io);
+}
+
 pub fn save() !void {
     if (load_failed) return error.InvalidLibrary;
     if (builtin.os.tag == .emscripten) return;
@@ -786,4 +796,76 @@ test "presets serialize modular TOP graphs, stay v1 compatible, and roll back on
     @memcpy(broken.path_buffer[0..missing.len], missing);
     try std.testing.expectError(error.SceneUnavailable, broken.apply(&scene));
     try std.testing.expect(GraphMod.active.eql(&custom));
+}
+
+test "a full library of routed graphs can be reopened with its cues" {
+    const previous_store = store;
+    const previous_failed = load_failed;
+    defer {
+        store = previous_store;
+        load_failed = previous_failed;
+    }
+    var scene: Scene = .{};
+    defer scene.deinit();
+    var graph = GraphMod.Graph.defaultGraph();
+    const lfo = graph.addNode(.sig_lfo, -120, 40).?;
+    while (graph.node_count < GraphMod.max_nodes) {
+        const effect = graph.insertOutputEffect(.fx_feedback, 260).?;
+        try std.testing.expect(graph.connectParamMod(lfo, effect, 1, 0.55, false));
+    }
+    var library: Store = .{};
+    for (0..capacity) |i| {
+        var name: [64]u8 = undefined;
+        var look = try Preset.capture(&scene, try std.fmt.bufPrint(&name, "Feedback {d}", .{i}));
+        look.graph = graph;
+        _ = try library.put(look, false);
+    }
+    library.cues = .{ 0, 7, 15, capacity - 1 };
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try write(tmp.dir, std.testing.io, "presets.json", &library);
+    const parent = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(parent);
+    const preferences = try std.fs.path.join(std.testing.allocator, &.{ parent, "settings.conf" });
+    defer std.testing.allocator.free(preferences);
+    store = .{};
+    load_failed = false;
+    init(preferences);
+    defer deinit();
+    try std.testing.expect(!load_failed);
+    try std.testing.expectEqual(capacity, store.len);
+    try std.testing.expectEqual(library.cues, store.cues);
+    for (library.items[0..capacity], store.items[0..capacity]) |*saved, *loaded| {
+        try std.testing.expectEqualStrings(saved.name(), loaded.name());
+        try std.testing.expect(loaded.graph.eql(&graph));
+    }
+}
+
+test "replacing a library never touches an unrelated presets.json.tmp" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    try tmp.dir.writeFile(io, .{ .sub_path = "presets.json.tmp", .data = "unrelated" });
+    const library: Store = .{};
+    try write(tmp.dir, io, "presets.json", &library);
+    try write(tmp.dir, io, "presets.json", &library);
+    const data = try tmp.dir.readFileAlloc(io, "presets.json.tmp", std.testing.allocator, .limited(64));
+    defer std.testing.allocator.free(data);
+    try std.testing.expectEqualStrings("unrelated", data);
+}
+
+test "an oversized save preserves the previous preset file" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const prior = "{\"presets\":[]}";
+    try tmp.dir.writeFile(io, .{ .sub_path = "presets.json", .data = prior });
+    const oversized = try std.testing.allocator.alloc(u8, file_limit);
+    defer std.testing.allocator.free(oversized);
+    @memcpy(oversized[0..prior.len], prior);
+    @memset(oversized[prior.len..], ' ');
+    try std.testing.expectError(error.StreamTooLong, writeEncoded(tmp.dir, io, "presets.json", oversized));
+    const data = try tmp.dir.readFileAlloc(io, "presets.json", std.testing.allocator, .limited(64));
+    defer std.testing.allocator.free(data);
+    try std.testing.expectEqualStrings(prior, data);
 }
