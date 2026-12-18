@@ -47,6 +47,26 @@ fn drag(app: *App, from: rl.Vector2, to: rl.Vector2) void {
     app.frame();
 }
 
+// The last pointer move and release arrive together. Use the real paused
+// eight-second test track so the playback clock cannot mask a stale position.
+fn checkScrub(app: *App, from_x: i32, to_x: i32, y: i32, interrupt: bool) !void {
+    rl.PlayAutomationEvent(.{ .type = 7, .params = .{ from_x, y, 0, 0 } });
+    rl.PlayAutomationEvent(.{ .type = 6, .params = .{ 0, 0, 0, 0 } });
+    app.frame();
+    if (!app.audio.isSeeking() or @abs(app.audio.timePlayed() - 2) > 0.02) return error.SeekPreviewFailed;
+    rl.PlayAutomationEvent(.{ .type = 7, .params = .{ @divExact(from_x + to_x, 2), y, 0, 0 } });
+    app.frame();
+    if (!app.audio.isSeeking() or @abs(app.audio.timePlayed() - 4) > 0.02) return error.SeekMotionFailed;
+    // A failed drop replaces the compact waveform with a notice.
+    if (interrupt) app.audio.playFile(".tmp/ui-review/missing-track.wav");
+    defer app.audio.notice = null;
+    rl.PlayAutomationEvent(.{ .type = 7, .params = .{ to_x, y, 0, 0 } });
+    rl.PlayAutomationEvent(.{ .type = 5, .params = .{ 0, 0, 0, 0 } });
+    app.frame();
+    const expected: f32 = if (interrupt) 4 else 6;
+    if (app.audio.isSeeking() or app.audio.isFilePlaying() or @abs(app.audio.timePlayed() - expected) > 0.02) return error.SeekReleaseFailed;
+}
+
 fn screenshot(path: [*:0]const u8) !void {
     const pixels = rl.LoadImageFromScreen();
     defer rl.UnloadImage(pixels);
@@ -234,6 +254,15 @@ pub fn main() !void {
     if (!app.audio.hasFile() or !app.audio.isFilePlaying() or app.audio.waveform().len == 0) return error.FilePlaybackFailed;
     key(&app, rl.KEY_SPACE);
     if (app.audio.isFilePlaying()) return error.PlaybackShortcutFailed;
+    rl.SetWindowSize(640, 480);
+    app.frame();
+    try checkScrub(&app, 165, 475, @intFromFloat(gui.dockBounds().y + 58), false);
+    try checkScrub(&app, 165, 475, @intFromFloat(gui.dockBounds().y + 58), true);
+    rl.SetWindowSize(1024, 768);
+    app.frame();
+    try checkScrub(&app, 250, 622, @intFromFloat(gui.dockBounds().y + 71), false);
+    rl.SetWindowSize(1280, 800);
+    app.frame();
     key(&app, rl.KEY_SPACE);
     if (!app.audio.isFilePlaying()) return error.PlaybackShortcutFailed;
     // Exercise click-to-drag panning, operator add, and node inspector in the default Split Network workspace.

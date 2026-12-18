@@ -19,8 +19,6 @@ pub const Context = struct {
     devices_open: bool,
 };
 
-/// A seek drag is in progress.
-pub var seeking = false;
 var waveform_cache: WaveformCache = .{};
 var modal = false;
 var devices_open = false;
@@ -31,13 +29,19 @@ pub fn deinit() void {
 }
 
 /// Ends a seek or volume drag whose button, track or dock went away.
-pub fn update(audio: *AudioSession) void {
-    const held = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT);
-    if (seeking and (!held or !config.Interface.show_player or !audio.seeking or fields.active_slider != fields.seek_id or audio.captureActive() or !audio.hasFile())) {
-        audio.endSeek();
-        seeking = false;
-        if (fields.active_slider == fields.seek_id) fields.active_slider = null;
+pub fn update(audio: *AudioSession, dock: rl.Rectangle) void {
+    if (audio.isSeeking()) {
+        const compact = geometry.compact(ui.width(), ui.height());
+        const visible = config.Interface.show_player and !(compact and audio.notice != null);
+        const active = visible and fields.active_slider == fields.seek_id;
+        const held = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT);
+        // Include pointer travel on release, but never seek beneath a notice.
+        if (active and (held or rl.IsMouseButtonReleased(rl.MOUSE_BUTTON_LEFT))) {
+            seekAtPointer(audio, if (compact) compactTrack(dock) else wideRow2(dock).track);
+        }
+        if (!active or !held) audio.endSeek();
     }
+    if (!audio.isSeeking() and fields.active_slider == fields.seek_id) fields.active_slider = null;
     if (!config.Interface.show_player and fields.active_slider == fields.volume_id) fields.active_slider = null;
 }
 
@@ -176,7 +180,7 @@ fn drawWide(audio: *AudioSession, dock: rl.Rectangle) void {
         var name_buffer: [512]u8 = undefined;
         var status_buffer: [64]u8 = undefined;
         const title: [:0]const u8 = if (live) "Live input" else if (file) (std.mem.printSentinel(&name_buffer, "{s}", .{audio.filename()}, 0) catch "Audio file") else "No audio loaded";
-        const base_status: [:0]const u8 = if (live) (if (audio.captureMode() == .system) "System audio" else "Input device") else if (!file) "Open a file or capture live audio" else if (audio.seeking) "Seeking" else if (audio.isFilePlaying()) "Playing" else "Paused";
+        const base_status: [:0]const u8 = if (live) (if (audio.captureMode() == .system) "System audio" else "Input device") else if (!file) "Open a file or capture live audio" else if (audio.isSeeking()) "Seeking" else if (audio.isFilePlaying()) "Playing" else "Paused";
         const status: [:0]const u8 = if (file and audio.queueLen() > 1)
             (std.mem.printSentinel(&status_buffer, "{s}  \u{b7}  {d} / {d}", .{ base_status, audio.queueIndex() + 1, audio.queueLen() }, 0) catch base_status)
         else
@@ -213,6 +217,10 @@ fn drawWide(audio: *AudioSession, dock: rl.Rectangle) void {
     }
 }
 
+fn compactTrack(dock: rl.Rectangle) rl.Rectangle {
+    return ui.rect(dock.x + 10, dock.y + 44, dock.width - 20, 28);
+}
+
 fn drawCompact(audio: *AudioSession, dock: rl.Rectangle) void {
     const live = audio.captureActive();
     const file = audio.hasFile() and !live;
@@ -227,7 +235,7 @@ fn drawCompact(audio: *AudioSession, dock: rl.Rectangle) void {
     loopButton(audio, ui.rect(dock.x + 354, row, 42, 28), file and !modal and audio.timeLength() > AudioSession.LoopRange.min_span_seconds, true);
     if (ui.button(ui.rect(dock.x + dock.width - 62, row, 52, 28), "Hide", false, !modal)) config.Interface.show_player = false;
     _ = drawVolume(dock.x + dock.width - 74, row, 72, !modal);
-    const lower = ui.rect(dock.x + 10, dock.y + 44, dock.width - 20, 28);
+    const lower = compactTrack(dock);
     if (audio.notice) |notice| {
         var buffer: [256]u8 = undefined;
         ui.label(ui.fitted(notice, 12, lower.width - 66, &buffer), lower.x, lower.y + 7, 12, ui.warning);
@@ -286,6 +294,12 @@ fn drawLoopOverlay(loop: AudioSession.LoopRange, duration: f32, bounds: rl.Recta
     }
 }
 
+fn seekAtPointer(audio: *AudioSession, bounds: rl.Rectangle) void {
+    if (bounds.width <= 0) return;
+    const fraction = (ui.mousePosition().x - bounds.x) / bounds.width;
+    audio.seekTo(audio.timeLength() * fraction);
+}
+
 /// `timer` overlays elapsed and total time where there is no room beside it.
 fn drawWaveformScrubber(audio: *AudioSession, bounds: rl.Rectangle, timer: bool) void {
     const duration = audio.timeLength();
@@ -293,14 +307,10 @@ fn drawWaveformScrubber(audio: *AudioSession, bounds: rl.Rectangle, timer: bool)
     const hovering = ui.hovered(bounds) and duration > 0 and bounds.width > 0;
     if (hovering and ui.primaryPressed() and fields.active_slider == null) {
         fields.active_slider = fields.seek_id;
-        seeking = true;
         fields.editing = null;
-        audio.beginSeek();
+        seekAtPointer(audio, bounds);
     }
-    if (seeking and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT) and bounds.width > 0) {
-        audio.seekTo(duration * std.math.clamp((mouse.x - bounds.x) / bounds.width, 0, 1));
-    }
-    if (hovering or seeking) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
+    if (hovering or audio.isSeeking()) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
     ui.rounded(bounds, 4, ui.background);
     const waveform = audio.waveform();
     const played = std.math.clamp(audio.timePlayed() / @max(duration, 0.001), 0, 1);

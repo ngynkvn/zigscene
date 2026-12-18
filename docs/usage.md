@@ -35,7 +35,7 @@ The player at the bottom of the window provides:
 | **A/B** button or **L** | Set loop start **A**, then loop end **B**, then clear (right-click or **Shift+L** clears immediately) |
 | **Open audio** | Choose another track |
 | **Volume** | Change the output volume |
-| Waveform | Drag to seek; hover to preview a time; shows active **A/B** loop markers and shaded range |
+| Waveform | Hover to preview a time. Drag the playhead and release to seek. The shaded range marks an active **A/B** loop. |
 | **Devices** | Choose the live-capture source |
 | **Capture / M** | Start or stop the selected capture source |
 

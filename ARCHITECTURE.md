@@ -130,6 +130,11 @@ a mutex; replacing a file or shutting down joins the worker before unloading it.
 Playback is primed on play/resume. Browsers, and native worker-start failures,
 retain frame-driven refills. The worker never calls UI or graphics APIs.
 
+During a waveform drag, `Session` pauses playback and previews the selected time
+to the player and Lua scenes. It seeks the decoder once on release and restores
+the previous playback state. Starting capture commits the position without
+resuming the file. Loading another track discards the pending position.
+
 Multi-file drops populate [`Queue.zig`](src/audio/Queue.zig) (up to 64 paths,
 heap-owned to keep `Session` small on browser stacks). Raylib handles native
 stream looping when repeating a single active track without an A/B loop;

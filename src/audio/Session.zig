@@ -14,8 +14,7 @@ pub const max_queue_tracks = Queue.TrackQueue.max_tracks;
 const queue_allocator = std.heap.c_allocator;
 
 resume_file_after_capture: bool = false,
-resume_file_after_seek: bool = false,
-seeking: bool = false,
+seek_drag: ?struct { was_playing: bool, target: ?f32 = null } = null,
 applied_volume: f32 = -1,
 notice: ?[:0]const u8 = null,
 capture_devices: capture.Devices = .{},
@@ -55,8 +54,7 @@ fn syncLooping(self: *const Session) void {
 fn activateLoadedFile(self: *Session) void {
     capture.stop();
     self.resume_file_after_capture = false;
-    self.resume_file_after_seek = false;
-    self.seeking = false;
+    self.seek_drag = null;
     self.loop.clear();
     self.syncLooping();
     processor.selectSource(.file);
@@ -210,12 +208,19 @@ pub fn startCapture(self: *Session, mode: capture.Mode, device_index: i32) !void
     try self.startSelectedCapture();
 }
 
+// Commit a drag without briefly resuming the file before capture.
+fn pauseForCapture(self: *Session) bool {
+    if (self.isSeeking()) return self.commitSeek();
+    if (!self.isFilePlaying()) return false;
+    playback.pause();
+    return true;
+}
+
 fn startSelectedCapture(self: *Session) !void {
     self.notice = null;
     const was_capturing = capture.active;
     if (was_capturing) capture.stop();
-    const resume_file = if (was_capturing) self.resume_file_after_capture else if (self.seeking) self.resume_file_after_seek else self.isFilePlaying();
-    if (!was_capturing and !self.seeking and resume_file) playback.pause();
+    const resume_file = if (was_capturing) self.resume_file_after_capture else self.pauseForCapture();
     processor.selectSource(.capture);
     capture.startSelected(self.selected_capture_mode) catch |err| {
         self.notice = if (err == error.CaptureUnsupported)
@@ -227,11 +232,9 @@ fn startSelectedCapture(self: *Session) !void {
         processor.selectSource(if (self.hasFile()) .file else .none);
         if (resume_file) playback.resumePlayback();
         self.resume_file_after_capture = false;
-        self.seeking = false;
         return err;
     };
     self.resume_file_after_capture = resume_file;
-    self.seeking = false;
 }
 
 pub fn stopCapture(self: *Session) void {
@@ -251,7 +254,7 @@ pub fn toggleCapture(self: *Session) void {
 }
 
 pub fn togglePlayback(self: *Session) void {
-    if (self.seeking or capture.active or !self.hasFile()) return;
+    if (self.isSeeking() or capture.active or !self.hasFile()) return;
     if (self.isFilePlaying()) {
         playback.pause();
     } else {
@@ -259,23 +262,37 @@ pub fn togglePlayback(self: *Session) void {
     }
 }
 
-pub fn beginSeek(self: *Session) void {
-    if (self.seeking or capture.active or !self.hasFile()) return;
-    self.resume_file_after_seek = self.isFilePlaying();
-    self.seeking = true;
-    if (self.resume_file_after_seek) playback.pause();
+pub fn isSeeking(self: *const Session) bool {
+    return self.seek_drag != null;
 }
 
+pub fn beginSeek(self: *Session) void {
+    if (self.isSeeking() or capture.active or !self.hasFile()) return;
+    const playing = self.isFilePlaying();
+    if (playing) playback.pause();
+    self.seek_drag = .{ .was_playing = playing };
+}
+
+/// Preview the drag without rewinding a compressed stream on every frame.
 pub fn seekTo(self: *Session, seconds: f32) void {
-    if (!self.seeking) self.beginSeek();
-    if (self.seeking) playback.seek(seconds);
+    if (!std.math.isFinite(seconds)) return;
+    self.beginSeek();
+    if (self.seek_drag) |*drag| {
+        if (drag.target == null) processor.selectSource(.file);
+        drag.target = std.math.clamp(seconds, 0, self.timeLength());
+    }
+}
+
+/// Return whether playback was running when the gesture started.
+fn commitSeek(self: *Session) bool {
+    const drag = self.seek_drag orelse return false;
+    self.seek_drag = null;
+    if (drag.target) |seconds| playback.seek(seconds);
+    return drag.was_playing;
 }
 
 pub fn endSeek(self: *Session) void {
-    if (!self.seeking) return;
-    self.seeking = false;
-    if (self.resume_file_after_seek and !capture.active and self.hasFile()) playback.resumePlayback();
-    self.resume_file_after_seek = false;
+    if (self.commitSeek()) playback.resumePlayback();
 }
 
 pub fn update(self: *Session) void {
@@ -283,7 +300,7 @@ pub fn update(self: *Session) void {
     self.applyVolume();
     playback.pollPreview();
     if (self.isFilePlaying()) playback.UpdateMusicStream();
-    if (!capture.active and !self.seeking and self.hasFile()) {
+    if (!capture.active and !self.isSeeking() and self.hasFile()) {
         if (playback.takeTrackFinished()) {
             _ = self.advance(true, true);
         } else if (self.isFilePlaying()) {
@@ -337,7 +354,10 @@ pub fn filename(_: *const Session) []const u8 {
     return playback.filename;
 }
 
-pub fn timePlayed(_: *const Session) f32 {
+pub fn timePlayed(self: *const Session) f32 {
+    if (self.seek_drag) |drag| {
+        if (drag.target) |seconds| return seconds;
+    }
     return playback.GetMusicTimePlayed();
 }
 
@@ -499,4 +519,59 @@ test "turning off repeat after a wrap advances the queue on playback or resume" 
         try std.testing.expectEqual(1, session.queueIndex());
         try std.testing.expect(session.isFilePlaying());
     }
+}
+
+test "scrubbing previews only the latest position and commits once to the same track" {
+    if (@import("builtin").os.tag == .emscripten) return;
+    rl.SetTraceLogLevel(rl.LOG_NONE);
+    defer rl.SetTraceLogLevel(rl.LOG_INFO);
+    rl.InitAudioDevice();
+    defer rl.CloseAudioDevice();
+    if (!rl.IsAudioDeviceReady()) return error.SkipZigTest;
+    rl.SetMasterVolume(0);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeSilentWav(tmp.dir, "drag.wav", 80_000);
+    const path = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/drag.wav", .{tmp.sub_path});
+    defer std.testing.allocator.free(path);
+
+    var session: Session = .{};
+    defer session.shutdown();
+    session.playFiles(&.{ path, path });
+    session.togglePlayback();
+    const initial = playback.GetMusicTimePlayed();
+    session.seekTo(20);
+    try std.testing.expectApproxEqAbs(@as(f32, 10), session.timePlayed(), 0.001);
+    session.seekTo(-1);
+    try std.testing.expectEqual(0, session.timePlayed());
+    session.seekTo(6);
+    session.seekTo(3);
+    session.seekTo(std.math.nan(f32));
+    session.playFile("missing-scrub-target.wav");
+    try std.testing.expectEqual(3, session.timePlayed());
+    try std.testing.expectEqual(initial, playback.GetMusicTimePlayed());
+    session.endSeek();
+    try std.testing.expect(!session.isFilePlaying());
+    try std.testing.expectApproxEqAbs(@as(f32, 3), playback.GetMusicTimePlayed(), 0.001);
+
+    // Capture takes over the paused file and inherits the intent to resume.
+    session.togglePlayback();
+    session.seekTo(5);
+    try std.testing.expect(session.pauseForCapture());
+    try std.testing.expect(!session.isFilePlaying());
+    try std.testing.expectApproxEqAbs(@as(f32, 5), playback.GetMusicTimePlayed(), 0.001);
+    playback.seek(4);
+    session.endSeek(); // Late pointer release must not replay the last gesture.
+    try std.testing.expectApproxEqAbs(@as(f32, 4), playback.GetMusicTimePlayed(), 0.001);
+    try std.testing.expect(!session.isFilePlaying());
+
+    session.togglePlayback();
+    session.seekTo(8);
+    try std.testing.expect(!session.isFilePlaying());
+    session.nextTrack();
+    session.endSeek();
+    try std.testing.expectEqual(1, session.queueIndex());
+    try std.testing.expect(session.isFilePlaying());
+    try std.testing.expect(session.timePlayed() < 2);
 }

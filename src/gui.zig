@@ -74,7 +74,6 @@ pub fn takePerformanceRequest() bool {
 pub fn resetWorkspace() void {
     fields.editing = null;
     fields.active_slider = null;
-    Player.seeking = false;
     workspace.resize_mode = .none;
     workspace.scroll = 0;
     workspace.saved_scroll = @splat(0);
@@ -134,7 +133,6 @@ pub fn editingValue() bool {
 pub fn cancelInteraction(audio: *AudioSession, script: *ScriptScene) void {
     Network.cancel();
     audio.endSeek();
-    Player.seeking = false;
     fields.editing = null;
     StudioPanel.stopTextEditing();
     fields.active_slider = null;
@@ -194,7 +192,7 @@ pub fn frame(audio: *AudioSession, script: *ScriptScene, eval: *@import("graph/E
     }
     if (workspace.active_tab == .audio and !audio.capture_devices_loaded) audio.refreshCaptureDevices();
     workspace.audio_content_height = audioContentHeight(audio);
-    Player.update(audio);
+    Player.update(audio, dockBounds());
     if (!rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
         fields.active_slider = null;
         workspace.resize_mode = .none;
