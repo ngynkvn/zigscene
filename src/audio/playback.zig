@@ -42,7 +42,21 @@ pub fn hasFile() bool {
 pub fn setLooping(enabled: bool) void {
     lock();
     defer unlock();
-    if (hasFile()) music.looping = enabled;
+    if (!hasFile() or music.looping == enabled) return;
+    if (enabled or stream_stopped) {
+        music.looping = enabled;
+        return;
+    }
+    // raylib counts decoded frames across loops, including buffered audio
+    // past EOF. Simply clearing looping can underflow its frames-left count
+    // and prevent queue advance. Refill from the audible position without
+    // changing the analysis source (the file may be paused for capture).
+    const was_playing = rl.IsMusicStreamPlaying(music);
+    if (was_playing) rl.PauseMusicStream(music);
+    const position = rl.GetMusicTimePlayed(music);
+    music.looping = false;
+    bufferAt(position);
+    if (was_playing) rl.ResumeMusicStream(music);
 }
 pub fn takeTrackFinished() bool {
     return track_finished.swap(false, .acq_rel);
@@ -90,12 +104,17 @@ pub fn seek(seconds: f32) void {
     // before decoding the target. This also keeps paused seeks paused.
     rl.PlayMusicStream(music);
     rl.PauseMusicStream(music);
+    bufferAt(seconds);
+    processor.selectSource(.file);
+    if (was_playing) rl.ResumeMusicStream(music);
+}
+
+// Called with the refill lock held and playback paused.
+fn bufferAt(seconds: f32) void {
     const frame_seconds: f32 = if (music.stream.sampleRate > 0) 1.0 / @as(f32, @floatFromInt(music.stream.sampleRate)) else 0;
     const last_frame = @max(0, rl.GetMusicTimeLength(music) - frame_seconds);
     rl.SeekMusicStream(music, std.math.clamp(seconds, 0, last_frame));
     rl.UpdateMusicStream(music);
-    processor.selectSource(.file);
-    if (was_playing) rl.ResumeMusicStream(music);
 }
 
 var processor_attached = false;

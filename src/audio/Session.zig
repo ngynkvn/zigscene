@@ -441,3 +441,55 @@ test "session queues dropped files, skips invalid entries, and preserves active 
     try std.testing.expectEqual(@as(?f32, null), session.loop.a);
     try std.testing.expectEqual(@as(?f32, null), session.loop.b);
 }
+
+test "turning off repeat after a wrap advances the queue on playback or resume" {
+    if (@import("builtin").os.tag == .emscripten) return;
+    rl.SetTraceLogLevel(rl.LOG_NONE);
+    defer rl.SetTraceLogLevel(rl.LOG_INFO);
+    rl.InitAudioDevice();
+    defer rl.CloseAudioDevice();
+    if (!rl.IsAudioDeviceReady()) return error.SkipZigTest;
+    rl.SetMasterVolume(0);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const wav = try @import("test_wav.zig").pcm16(44100, 1, 44100);
+    defer std.testing.allocator.free(wav);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "loop.wav", .data = wav });
+    const path = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/loop.wav", .{tmp.sub_path});
+    defer std.testing.allocator.free(path);
+
+    for ([_]bool{ false, true }) |paused| {
+        var session: Session = .{};
+        defer session.shutdown();
+        session.playFiles(&.{ path, path });
+        session.cycleRepeat(); // Repeat 1
+        session.seekTo(0.99);
+        session.endSeek();
+        try std.testing.expect(session.isFilePlaying());
+        // Wait for a real loop. Some headless backends never consume PCM.
+        for (0..500) |_| {
+            session.update();
+            const position = session.timePlayed();
+            if (position > 0.025 and position < 0.25) break;
+            try std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake);
+        } else return error.SkipZigTest;
+        try std.testing.expectEqual(0, session.queueIndex());
+
+        if (paused) session.togglePlayback();
+        const before = session.timePlayed();
+        session.cycleRepeat(); // No repeat
+        try std.testing.expectEqual(!paused, session.isFilePlaying());
+        if (paused) {
+            try std.testing.expectApproxEqAbs(before, session.timePlayed(), 0.001);
+            session.togglePlayback();
+        }
+        for (0..300) |_| {
+            session.update();
+            if (session.queueIndex() == 1) break;
+            try std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake);
+        }
+        try std.testing.expectEqual(1, session.queueIndex());
+        try std.testing.expect(session.isFilePlaying());
+    }
+}
