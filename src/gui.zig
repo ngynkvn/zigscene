@@ -566,8 +566,8 @@ fn drawAudioTab(view: rl.Rectangle, audio: *AudioSession) void {
             const current = index == audio.queueIndex() and !live;
             const over = ui.hovered(row);
             ui.rowFill(row, current, over);
-            // Leave room for the track number before a 255-byte filename.
-            var raw_buf: [4 + 255 + 1]u8 = undefined;
+            // Some filesystems allow 255 characters, each up to four UTF-8 bytes.
+            var raw_buf: [4 + 255 * 4 + 1]u8 = undefined;
             var fit_buf: [256]u8 = undefined;
             const name = audio.queueNameAt(index) orelse "Track";
             const raw = std.mem.printSentinel(&raw_buf, "{d}. {s}", .{ index + 1, name }, 0) catch "Track";

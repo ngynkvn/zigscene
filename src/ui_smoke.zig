@@ -244,6 +244,17 @@ pub fn main() !void {
     if (gui.Network.open) return error.NetworkDidNotClose;
     rl.SetWindowSize(1024, 768);
     app.frame();
+    // Scroll past the clipped queue rows and select the last visible track.
+    const paths: [@import("audio/Session.zig").max_queue_tracks][]const u8 = @splat(".tmp/ui-review/test-sweep.wav");
+    app.audio.playFiles(&paths);
+    gui.onTabChange(.audio);
+    app.frame();
+    gui.workspace.scroll = gui.workspace.audio_content_height;
+    app.frame();
+    click(&app, 120, gui.dockBounds().y - 64);
+    if (app.audio.queueIndex() != paths.len - 1 or !app.audio.isFilePlaying()) return error.QueueSelectionFailed;
+    gui.workspace.scroll = 0;
+    app.audio.playFile(paths[0]);
     gui.onTabChange(.looks);
     app.frame();
     click(&app, 160, 222); // Pulse starter card.
