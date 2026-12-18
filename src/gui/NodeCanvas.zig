@@ -548,6 +548,13 @@ fn drawGrid(view: Rect) void {
     }
 }
 
+fn duplicateNode(graph: *G.Graph, id: u16) ?u16 {
+    const copy_id = graph.duplicateNode(id) orelse return null;
+    const copy = graph.nodePtr(copy_id).?;
+    if (copy.sync_host) detachSyncHost(copy);
+    return copy_id;
+}
+
 fn detachSyncHost(n: *G.Node) void {
     switch (n.kind) {
         .vis_marbling => {
@@ -675,7 +682,7 @@ fn drawInspector(dock: Rect, eval: *const Eval, mouse: V, enabled: bool, primary
         }
         const dup_btn = ui.rect(bx, y, bw, 24);
         if (ui.button(dup_btn, "Dup", false, controls_enabled)) {
-            if (G.active.duplicateNode(n.id)) |copy_id| {
+            if (duplicateNode(&G.active, n.id)) |copy_id| {
                 selected = copy_id;
                 mod_picker_param = null;
                 inspector_scroll = 0;
@@ -1047,7 +1054,7 @@ pub fn draw(bounds: Rect, eval: *const Eval, enabled: bool) ?Action {
         }
         if (ui.commandDown() and rl.IsKeyPressed(rl.KEY_D)) {
             if (selected) |id| {
-                if (G.active.duplicateNode(id)) |copy_id| {
+                if (duplicateNode(&G.active, id)) |copy_id| {
                     selected = copy_id;
                     inspector_scroll = 0;
                     mod_picker_param = null;
@@ -1546,6 +1553,56 @@ test "detaching a synced node copies live host parameters and clears sync_host" 
     try std.testing.expect(!node.sync_host);
     try std.testing.expectApproxEqAbs(@as(f32, 0.0042), node.params[0], 1e-5);
     try std.testing.expectApproxEqAbs(@as(f32, 0.18), node.params[1], 1e-5);
+}
+
+test "duplicating a linked node snapshots host parameters without changing the source" {
+    const old_chroma = Config.Shader.chroma_factor;
+    const old_noise = Config.Shader.noise_factor;
+    defer {
+        Config.Shader.chroma_factor = old_chroma;
+        Config.Shader.noise_factor = old_noise;
+    }
+    Config.Shader.chroma_factor = 0;
+    Config.Shader.noise_factor = 0.18;
+    var graph = G.Graph.defaultGraph();
+    const output = graph.nodes[graph.outputNodeIndex().?];
+    const id = graph.inputSource(output.id, 0).?;
+    const source = graph.nodePtr(id).?;
+    source.bypass = true;
+    const before = source.*;
+    const copy = graph.nodePtr(duplicateNode(&graph, id).?).?;
+    try std.testing.expect(!copy.sync_host and copy.bypass);
+    try std.testing.expectEqual(@as(f32, 0), copy.params[0]);
+    Config.Shader.noise_factor = 0;
+    try std.testing.expectEqual(@as(f32, 0.18), copy.params[1]);
+    copy.params[0] = 0.005;
+    try std.testing.expectEqual(before, source.*);
+    try std.testing.expectEqual(@as(f32, 0), Config.Shader.chroma_factor);
+    try std.testing.expectEqual(id, graph.inputSource(output.id, 0).?);
+    try std.testing.expectEqual(@as(?u16, null), graph.inputSource(copy.id, 0));
+}
+
+test "duplicating hidden marbling detaches its controls without enabling the host layer" {
+    const old_visible = Config.Marbling.enabled;
+    const old_speed = Config.Marbling.speed;
+    defer {
+        Config.Marbling.enabled = old_visible;
+        Config.Marbling.speed = old_speed;
+    }
+    Config.Marbling.enabled = false;
+    Config.Marbling.speed = 1.5;
+    var graph: G.Graph = .{};
+    const id = graph.addNode(.vis_marbling, 0, 0).?;
+    graph.nodePtr(id).?.sync_host = true;
+    const copy_id = duplicateNode(&graph, id).?;
+    const copy = graph.nodePtr(copy_id).?;
+    try std.testing.expect(!copy.sync_host and !copy.bypass);
+    try std.testing.expectEqual(@as(f32, 1.5), copy.params[1]);
+    try std.testing.expect(!Config.Marbling.enabled);
+    // Once detached, subsequent duplicates take their values from the node.
+    copy.params[1] = 0.25;
+    const next = graph.nodePtr(duplicateNode(&graph, copy_id).?).?;
+    try std.testing.expectEqual(@as(f32, 0.25), next.params[1]);
 }
 
 test "palette keeps every keyboard result visible even on short canvases" {

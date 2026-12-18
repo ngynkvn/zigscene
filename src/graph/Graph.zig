@@ -412,6 +412,8 @@ pub const Graph = struct {
         return effect;
     }
 
+    /// Clone the node without its cables. Preserve host links until the editor
+    /// can resolve their current values into independent parameters.
     pub fn duplicateNode(self: *Graph, id: u16) ?u16 {
         const idx = self.findById(id) orelse return null;
         const src = self.nodes[idx];
@@ -420,7 +422,7 @@ pub const Graph = struct {
         const dst = self.nodePtr(copy_id).?;
         dst.params = src.params;
         dst.bypass = src.bypass;
-        dst.sync_host = false;
+        dst.sync_host = src.sync_host;
         return copy_id;
     }
 
