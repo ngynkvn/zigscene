@@ -465,15 +465,22 @@ test "turning off repeat after a wrap advances the queue on playback or resume" 
         session.playFiles(&.{ path, path });
         session.cycleRepeat(); // Repeat 1
         session.seekTo(0.99);
+        const start = session.timePlayed();
+        try std.testing.expectApproxEqAbs(@as(f32, 0.99), start, 0.001);
         session.endSeek();
         try std.testing.expect(session.isFilePlaying());
-        // Wait for a real loop. Some headless backends never consume PCM.
+        // Only skip a stationary clock. Movement without a wrap is a failure.
+        var advanced = false;
         for (0..500) |_| {
             session.update();
             const position = session.timePlayed();
+            if (position != start) advanced = true;
             if (position > 0.025 and position < 0.25) break;
             try std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake);
-        } else return error.SkipZigTest;
+        } else {
+            if (!advanced) return error.SkipZigTest;
+            return error.RepeatDidNotWrap;
+        }
         try std.testing.expectEqual(0, session.queueIndex());
 
         if (paused) session.togglePlayback();

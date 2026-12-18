@@ -55,7 +55,7 @@ pub fn setLooping(enabled: bool) void {
     if (was_playing) rl.PauseMusicStream(music);
     const position = rl.GetMusicTimePlayed(music);
     music.looping = false;
-    bufferAt(position);
+    positionStream(position, was_playing);
     if (was_playing) rl.ResumeMusicStream(music);
 }
 pub fn takeTrackFinished() bool {
@@ -85,10 +85,9 @@ pub fn resumePlayback() void {
     if (stream_stopped) {
         stream_stopped = false;
         rl.PlayMusicStream(music);
-    } else {
-        rl.ResumeMusicStream(music);
     }
     rl.UpdateMusicStream(music);
+    rl.ResumeMusicStream(music);
 }
 pub fn seek(seconds: f32) void {
     lock();
@@ -99,22 +98,45 @@ pub fn seek(seconds: f32) void {
     const was_playing = rl.IsMusicStreamPlaying(music);
     // Ignore callbacks from the old position while the decoder is repositioned.
     processor.selectSource(.none);
-    // raylib's SeekMusicStream leaves frameCursorPos at the old position.
-    // Reset the stream first, while its buffers are marked empty, then pause
-    // before decoding the target. This also keeps paused seeks paused.
-    rl.PlayMusicStream(music);
-    rl.PauseMusicStream(music);
-    bufferAt(seconds);
+    positionStream(seconds, was_playing);
     processor.selectSource(.file);
     if (was_playing) rl.ResumeMusicStream(music);
 }
 
-// Called with the refill lock held and playback paused.
-fn bufferAt(seconds: f32) void {
-    const frame_seconds: f32 = if (music.stream.sampleRate > 0) 1.0 / @as(f32, @floatFromInt(music.stream.sampleRate)) else 0;
-    const last_frame = @max(0, rl.GetMusicTimeLength(music) - frame_seconds);
-    rl.SeekMusicStream(music, std.math.clamp(seconds, 0, last_frame));
-    rl.UpdateMusicStream(music);
+// With the refill lock held, reset the cursor that SeekMusicStream leaves
+// untouched. Play marks both buffers empty, so no old audio can escape.
+fn positionStream(seconds: f32, prefill: bool) void {
+    rl.PlayMusicStream(music);
+    rl.PauseMusicStream(music);
+    rl.SeekMusicStream(music, seekTime(seconds, music.frameCount, music.stream.sampleRate));
+    // raylib subtracts a full buffer even for a short tail. Leave paused
+    // seeks unbuffered until resume so the displayed position stays exact.
+    if (prefill) rl.UpdateMusicStream(music);
+}
+
+fn seekTime(seconds: f32, frames: u32, sample_rate: u32) f32 {
+    if (frames == 0 or sample_rate == 0) return 0;
+    const rate: f32 = @floatFromInt(sample_rate);
+    var target = std.math.clamp(seconds, 0, @as(f32, @floatFromInt(frames - 1)) / rate);
+    // On long tracks one f32 step can span several frames. Check the
+    // product raylib casts to u32 against the exact frame count.
+    while (@as(f64, target * rate) >= @as(f64, @floatFromInt(frames))) {
+        target = std.math.nextAfter(f32, target, 0);
+    }
+    return target;
+}
+
+test "seek targets round back to frames strictly before EOF" {
+    // raylib multiplies f32 seconds by sample rate before casting to an integer.
+    for ([_]u32{ 1, 44_100, 26_460_000, 26_460_043, std.math.maxInt(u32) }) |frames| {
+        const end = seekTime(1e6, frames, 44_100);
+        const target: f64 = end * 44_100;
+        const count: f64 = @floatFromInt(frames);
+        try std.testing.expect(target < count);
+        try std.testing.expectApproxEqAbs(count - 1, target, @max(1, count * 2 * std.math.floatEps(f32)));
+    }
+    try std.testing.expectEqual(0, seekTime(-1, 44_100, 44_100));
+    try std.testing.expectEqual(0.5, seekTime(0.5, 44_100, 44_100));
 }
 
 var processor_attached = false;
@@ -540,8 +562,13 @@ test "seeking after playback resets the buffer cursor and preserves pause" {
     try std.testing.expectApproxEqAbs(@as(f32, 2), GetMusicTimePlayed(), 0.001);
     seek(-1);
     try std.testing.expectEqual(@as(f32, 0), GetMusicTimePlayed());
+    setLooping(true);
     seek(20);
-    try std.testing.expect(GetMusicTimePlayed() > 9.99 and GetMusicTimePlayed() < 10);
+    const tail = GetMusicTimePlayed();
+    try std.testing.expect(tail > 9.99 and tail < 10);
+    setLooping(false);
+    try std.testing.expect(!IsMusicStreamPlaying());
+    try std.testing.expectApproxEqAbs(tail, GetMusicTimePlayed(), 0.001);
     seek(4);
     resumePlayback();
     try std.testing.expect(IsMusicStreamPlaying());
