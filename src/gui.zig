@@ -561,21 +561,22 @@ fn drawAudioTab(view: rl.Rectangle, audio: *AudioSession) void {
         y += 34;
         for (0..audio.queueLen()) |index| {
             const row = ui.rect(view.x, y, view.width, 28);
-            const shown = ui.overlapsView(view, y, 28);
+            defer y += 32;
+            if (!ui.overlapsView(view, y, row.height)) continue;
             const current = index == audio.queueIndex() and !live;
-            const over = shown and ui.hovered(row);
+            const over = ui.hovered(row);
             ui.rowFill(row, current, over);
-            var raw_buf: [256]u8 = undefined;
+            // Leave room for the track number before a 255-byte filename.
+            var raw_buf: [4 + 255 + 1]u8 = undefined;
             var fit_buf: [256]u8 = undefined;
             const name = audio.queueNameAt(index) orelse "Track";
             const raw = std.mem.printSentinel(&raw_buf, "{d}. {s}", .{ index + 1, name }, 0) catch "Track";
             ui.label(ui.fitted(raw, 12, row.width - 16, &fit_buf), row.x + 8, row.y + 8, 12, if (current) ui.accent else ui.text);
             if (over) ui.requestCursor(rl.MOUSE_CURSOR_POINTING_HAND);
-            if (ui.activate(row, raw, shown)) {
+            if (ui.activate(row, raw, true)) {
                 audio.selectTrack(index);
                 break;
             }
-            y += 32;
         }
     }
 }

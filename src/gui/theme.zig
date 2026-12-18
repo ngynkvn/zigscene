@@ -245,18 +245,31 @@ pub fn textWidth(value: [:0]const u8, size: f32) f32 {
 /// Keep long names and control labels inside their allotted width.
 pub fn fitted(value: [:0]const u8, size: f32, available: f32, buffer: *[256]u8) [:0]const u8 {
     if (textWidth(value, size) <= available) return value;
-    var length = @min(value.len, buffer.len - 4);
-    while (length > 0) {
-        // Do not split a UTF-8 sequence when shortening user-entered names.
-        while (length > 0 and value[length] & 0xc0 == 0x80) length -= 1;
-        @memcpy(buffer[0..length], value[0..length]);
-        @memcpy(buffer[length..][0..3], "...");
-        buffer[length + 3] = 0;
-        const result = buffer[0 .. length + 3 :0];
-        if (length == 0 or textWidth(result, size) <= available) return result;
-        length -= 1;
+    if (textWidth("...", size) > available) return "";
+
+    // Search byte offsets, rounding only the measured prefix down to a
+    // codepoint boundary. Advancing by the raw midpoint guarantees progress.
+    var low: usize = 0;
+    var high: usize = @min(value.len, buffer.len - 4);
+    var best: usize = 0;
+    while (low < high) {
+        const mid = (low + high + 1) / 2;
+        var end = mid;
+        while (end > 0 and value[end] & 0xc0 == 0x80) end -= 1;
+        if (textWidth(ellipsis(value[0..end], buffer), size) <= available) {
+            best = end;
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
     }
-    return "...";
+    return ellipsis(value[0..best], buffer);
+}
+
+fn ellipsis(prefix: []const u8, buffer: *[256]u8) [:0]const u8 {
+    @memcpy(buffer[0..prefix.len], prefix);
+    @memcpy(buffer[prefix.len..][0..4], "...\x00");
+    return buffer[0 .. prefix.len + 3 :0];
 }
 
 pub fn centered(value: [:0]const u8, bounds: rl.Rectangle, size: f32, color: rl.Color) void {

@@ -194,6 +194,21 @@ fn writeTestTrack(path: [*:0]const u8) !void {
     if (!rl.ExportWave(wave, path)) return error.TestTrackFailed;
 }
 
+// Exercise the editor font and raylib's actual glyph widths.
+fn checkFittedLabels() !void {
+    const ui = @import("gui/theme.zig");
+    var buf: [256]u8 = undefined;
+    const name = "Café 🎧 session.flac";
+    for ([_][:0]const u8{ "", "...", "Caf...", "Café...", "Café 🎧...", name }) |expected| {
+        const result = ui.fitted(name, 12, ui.textWidth(expected, 12), &buf);
+        if (!std.mem.eql(u8, result, expected)) return error.LabelFitFailed;
+    }
+    // The buffer limit falls inside the last character of the prefix.
+    const prefix: [251]u8 = @splat('W');
+    const result = ui.fitted(prefix ++ "é" ++ "WWWWWWWWWW", 12, ui.textWidth(prefix ++ "é...", 12), &buf);
+    if (!std.mem.eql(u8, result, prefix ++ "...")) return error.LabelBoundaryFailed;
+}
+
 pub fn main() !void {
     State.initDefaults();
     config.Window.fps_limit = 60;
@@ -202,6 +217,7 @@ pub fn main() !void {
     config.Audio.volume = 0;
     var app = App.create(.{});
     defer app.destroy();
+    try checkFittedLabels();
     if (config.Shader.alpha_factor != 1 or rl.IsWindowState(rl.FLAG_WINDOW_TOPMOST)) return error.StartupPresentationFailed;
     const io = std.Io.Threaded.global_single_threaded.io();
     try std.Io.Dir.cwd().createDirPath(io, ".tmp/ui-review");
