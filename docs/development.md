@@ -216,9 +216,11 @@ the last output of each trial. Use the unit tests for full correctness checks.
 | `order` | Compute one topological order, rotating through the starter patches |
 
 The second command opens an uncapped window with default settings. Leave
-the pointer and keyboard idle. The studio and Layers cases each prepare the
-scene for three frames, then draw the editor over a cleared background with
-cached previews. Scene rendering, playback and audio analysis stay outside
+the pointer and keyboard idle. The studio, Layers and Audio cases each prepare
+the scene for three frames, then draw the editor over a cleared background
+with cached previews. The Audio case (`queue`) fills all 64 slots with long
+filenames and skips device discovery to keep the visible row count stable.
+Scene rendering, playback and audio analysis stay outside
 the timing loop. After 60 warmup draws, 240 draws provide the mean submission
 time (`submit_ms`, including the batch flush), total mean and nearest-rank p95
 frame times. Total time includes swapping and event polling. Driver stalls
